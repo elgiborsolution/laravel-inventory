@@ -85,8 +85,11 @@ final class TrackingPolicy
         $requiresExpiry = (bool) ($tracking['expiry_required_on_receipt'] ?? false);
         $certificates = $this->requiredCertificates($tracking);
 
-        $query->leftJoin('inv_batches as eligible_batch', 'eligible_batch.id', '=', 'inv_cost_layers.batch_id')
-            ->select('inv_cost_layers.*')
+        // Batch eligibility is expressed with a correlated whereExists rather
+        // than a left join so the query stays lockable with FOR UPDATE on
+        // PostgreSQL, which forbids FOR UPDATE on the nullable side of an outer
+        // join (PostingEngine wraps this query in lockForUpdate()).
+        $query->select('inv_cost_layers.*')
             ->where(function (Builder $eligible) use ($requiresBatch, $requiresExpiry, $trxDate): void {
                 if (! $requiresBatch) {
                     $eligible->whereNull('inv_cost_layers.batch_id');
@@ -94,13 +97,18 @@ final class TrackingPolicy
                 $method = $requiresBatch ? 'where' : 'orWhere';
                 $eligible->{$method}(function (Builder $batch) use ($requiresExpiry, $trxDate): void {
                     $batch->whereNotNull('inv_cost_layers.batch_id')
-                        ->where('eligible_batch.status', 'available')
-                        ->where(function (Builder $expiry) use ($requiresExpiry, $trxDate): void {
-                            if (! $requiresExpiry) {
-                                $expiry->whereNull('eligible_batch.expires_at');
-                            }
-                            $method = $requiresExpiry ? 'whereDate' : 'orWhereDate';
-                            $expiry->{$method}('eligible_batch.expires_at', '>=', $trxDate->toDateString());
+                        ->whereExists(function ($eligibleBatch) use ($requiresExpiry, $trxDate): void {
+                            $eligibleBatch->selectRaw('1')
+                                ->from('inv_batches as eligible_batch')
+                                ->whereColumn('eligible_batch.id', 'inv_cost_layers.batch_id')
+                                ->where('eligible_batch.status', 'available')
+                                ->where(function ($expiry) use ($requiresExpiry, $trxDate): void {
+                                    if (! $requiresExpiry) {
+                                        $expiry->whereNull('eligible_batch.expires_at');
+                                    }
+                                    $expiryMethod = $requiresExpiry ? 'whereDate' : 'orWhereDate';
+                                    $expiry->{$expiryMethod}('eligible_batch.expires_at', '>=', $trxDate->toDateString());
+                                });
                         });
                 });
             });
@@ -120,8 +128,11 @@ final class TrackingPolicy
         }
 
         if ($item->costing_method === 'fefo') {
-            $query->orderByRaw('CASE WHEN eligible_batch.expires_at IS NULL THEN 1 ELSE 0 END')
-                ->orderBy('eligible_batch.expires_at')
+            // Correlated subselect for the batch expiry so FEFO ordering no
+            // longer depends on the removed left join.
+            $expirySql = '(select eb.expires_at from inv_batches as eb where eb.id = inv_cost_layers.batch_id)';
+            $query->orderByRaw('CASE WHEN '.$expirySql.' IS NULL THEN 1 ELSE 0 END')
+                ->orderByRaw($expirySql.' asc')
                 ->orderBy('inv_cost_layers.received_at')
                 ->orderBy('inv_cost_layers.id');
         } else {
