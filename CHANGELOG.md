@@ -45,7 +45,9 @@ in the checklist (see "Decisions"); `composer release:preflight` is clear.
 - MySQL rollback of the unique reversal index migration failed (error 1553).
 - Reversal now also supports rack scope, average costing and batch/serial lines;
   an average-costed document is reversible only while it is the last movement in
-  its cost pool (otherwise rejected; correct with an adjustment).
+  its cost pool (otherwise rejected; correct with an adjustment). The check uses
+  the method recorded on the ledger row (new `inv_stock_ledgers.costing_method`),
+  so changing an item's method later cannot bypass it.
 - Location (rack) costing overrides under warehouse costing scope mixed methods in
   one pool; they now require `costing.scope = rack` and are rejected otherwise.
 - Weighted Average period basis counted reversals and reversed receipts as receipts.

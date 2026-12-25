@@ -908,6 +908,7 @@ final class PostingEngine
             'unit_cost' => $unitCost,
             'amount' => $amount ?? round($quantity * $unitCost, 6),
             'cost_layer_id' => $layerId,
+            'costing_method' => $this->costingMethod($line),
         ]);
     }
 

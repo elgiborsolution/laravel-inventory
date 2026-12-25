@@ -96,8 +96,8 @@ final class TransferReversalService
                         'received_qty' => $qty, 'remaining_qty' => $qty, 'unit_cost' => $layer->unit_cost,
                         'received_at' => $data->trxDate, 'source_document_id' => $document->id,
                     ]);
-                    $this->entry($out, 'out', $qty, (float) $layer->unit_cost, (int) $layer->id);
-                    $this->entry($in, 'in', $qty, (float) $layer->unit_cost, (int) $target->id);
+                    $this->entry($out, 'out', $qty, (float) $layer->unit_cost, (int) $layer->id, method: 'fifo');
+                    $this->entry($in, 'in', $qty, (float) $layer->unit_cost, (int) $target->id, method: 'fifo');
                     $remaining = round($remaining - $qty, 6);
                 }
                 if ($remaining > 0.0000001) {
@@ -205,6 +205,7 @@ final class TransferReversalService
                         (int) $entry->cost_layer_id,
                         (float) $entry->qty_bonus,
                         (float) $entry->amount,
+                        $entry->costing_method,
                     );
                 }
             }
@@ -218,6 +219,9 @@ final class TransferReversalService
      * Average methods value every movement at the pool average, so re-posting an original amount after a
      * later movement re-averaged the pool would misstate it (e.g. quantity 0 with a negative value).
      * Such documents must be corrected by a new adjustment instead; FIFO/FEFO layers restore exactly.
+     * The method is the one recorded on the original ledger rows (not the item's current method). Rows
+     * from before 3.1.0 have none: they count as average unless every pool row since then carries its
+     * cost layer's unit cost, i.e. the pool was costed like FIFO.
      *
      * @param \Illuminate\Support\Collection<int, StockLedger> $entries
      */
@@ -226,17 +230,20 @@ final class TransferReversalService
         $rack = config('inventory.costing.scope') === 'rack';
         foreach ($entries->groupBy(fn(StockLedger $entry): string => $entry->item_id . ':' . ($rack ? $entry->storage_location_id : $entry->warehouse_id)) as $pool) {
             $first = $pool->first();
-            $method = app(CostingMethodResolver::class)->resolve(
-                Item::query()->findOrFail($first->item_id),
-                $rack ? (int) $first->storage_location_id : null,
-            );
-            if (! in_array($method, ['moving_average', 'weighted_average'], true)) {
+            $methods = $pool->pluck('costing_method')->unique();
+            if ($methods->every(fn(?string $method): bool => $method !== null && ! in_array($method, ['moving_average', 'weighted_average'], true))) {
                 continue;
             }
-            $later = StockLedger::query()->where('item_id', $first->item_id)->where('id', '>', $pool->max('id'))
-                ->when($rack, fn($query) => $query->where('storage_location_id', $first->storage_location_id), fn($query) => $query->where('warehouse_id', $first->warehouse_id))
-                ->exists();
-            if ($later) {
+            $poolRows = fn() => StockLedger::query()->where('inv_stock_ledgers.item_id', $first->item_id)
+                ->when($rack, fn($query) => $query->where('inv_stock_ledgers.storage_location_id', $first->storage_location_id), fn($query) => $query->where('inv_stock_ledgers.warehouse_id', $first->warehouse_id));
+            if (! $poolRows()->where('inv_stock_ledgers.id', '>', $pool->max('id'))->exists()) {
+                continue;
+            }
+            $legacyFifo = $methods->every(fn(?string $method): bool => $method === null || ! in_array($method, ['moving_average', 'weighted_average'], true))
+                && ! $poolRows()->where('inv_stock_ledgers.id', '>=', $pool->min('id'))
+                    ->join('inv_cost_layers', 'inv_cost_layers.id', '=', 'inv_stock_ledgers.cost_layer_id')
+                    ->whereRaw('ABS(inv_stock_ledgers.unit_cost - inv_cost_layers.unit_cost) > 0.000001')->exists();
+            if (! $legacyFifo) {
                 throw new \DomainException('Average-costed stock has moved since this document; post a correcting adjustment instead of a reversal.');
             }
         }
@@ -321,7 +328,7 @@ final class TransferReversalService
         }
     }
 
-    private function entry(DocumentLine $line, string $direction, float $qty, float $cost, int $layerId, float $bonus = 0, ?float $amount = null): void
+    private function entry(DocumentLine $line, string $direction, float $qty, float $cost, int $layerId, float $bonus = 0, ?float $amount = null, ?string $method = null): void
     {
         // Per slice: earlier slices are already in the ledger, so this equals checking the line total.
         app(StockLockService::class)->assertMovementAllowed(
@@ -333,7 +340,7 @@ final class TransferReversalService
         app(\ESolution\Inventory\Contracts\LedgerRepository::class)->append([
             'document_line_id' => $line->id, 'item_id' => $line->item_id, 'warehouse_id' => $line->warehouse_id,
             'storage_location_id' => $line->storage_location_id, 'direction' => $direction, 'qty' => $qty, 'qty_bonus' => $bonus, 'unit_cost' => $cost,
-            'amount' => $amount ?? round($qty * $cost, 6), 'cost_layer_id' => $layerId,
+            'amount' => $amount ?? round($qty * $cost, 6), 'cost_layer_id' => $layerId, 'costing_method' => $method,
         ]);
     }
 

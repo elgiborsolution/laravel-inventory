@@ -110,3 +110,34 @@ test('posting locks the warehouses of all its lines in ascending id order', func
 
     expect($locked[0] ?? null)->toBe([1, 2]);
 });
+
+test('the reversal guard uses the costing method recorded at posting, not the current one', function (): void {
+    DB::table('inv_items')->where('id', 1)->update(['costing_method' => 'moving_average']);
+    poolPost('purchase_receipt', 1, 1, 'SW-1');
+    poolPost('purchase_receipt', 1, 100, 'SW-2');
+    $second = (int) DB::table('inv_documents')->where('external_id', 'SW-2')->value('id');
+    expect(StockLedger::query()->pluck('costing_method')->unique()->values()->all())->toBe(['moving_average']);
+
+    DB::table('inv_items')->where('id', 1)->update(['costing_method' => 'fifo']);
+    poolPost('goods_issue', 1, null, 'SW-GI');
+
+    expect(fn() => app(InventoryManager::class)->reverse(new ReversalRequest($second, 'Duplicate receipt')))
+        ->toThrow(DomainException::class, 'has moved since');
+});
+
+test('legacy ledger rows without a recorded method are reversible only when the pool was costed like FIFO', function (string $method): void {
+    config(['inventory.costing.default_method' => $method]);
+    poolPost('purchase_receipt', 1, 1, 'LEG-1');
+    poolPost('purchase_receipt', 1, 100, 'LEG-2');
+    poolPost('goods_issue', 1, null, 'LEG-GI');
+    DB::table('inv_stock_ledgers')->update(['costing_method' => null]);
+    config(['inventory.costing.default_method' => 'fifo']);
+    $reverse = fn() => app(InventoryManager::class)->reverse(new ReversalRequest((int) DB::table('inv_documents')->where('external_id', 'LEG-2')->value('id'), 'Duplicate receipt'));
+
+    if ($method === 'fifo') {
+        expect($reverse()->reversal_of_id)->not->toBeNull();
+    } else {
+        expect($reverse)->toThrow(DomainException::class, 'has moved since');
+    }
+    assertEmptyPoolsHaveNoValue();
+})->with(['moving_average', 'fifo']);

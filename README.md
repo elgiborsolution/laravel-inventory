@@ -219,7 +219,8 @@ additionalJournalLines: [
   at posting and by `inventory:validate-config`.
 - **Reversal of average-costed documents** is accepted only while the document is
   still the last movement in its cost pool; after a later movement post a
-  correcting adjustment instead.
+  correcting adjustment instead. The check uses the method recorded on each ledger
+  row (`inv_stock_ledgers.costing_method`), not the item's current method.
 - **Locks and freezes:** `Inventory::lock($itemId, 'warehouse'|'rack', $scopeId, $qty)`
   keeps that quantity out of outbound movements (and out of `availability()`);
   `Inventory::freeze(?$itemId, $scopeType, $scopeId)` blocks every movement at the
@@ -310,6 +311,8 @@ that violate them make the migration fail; fix them first.
 - Category `policies.tracking` now applies to its items.
 - Creating `Certificate`, `Organization` and `StorageLocation` models now validates
   ownership and level configuration (see above).
+- New nullable `inv_stock_ledgers.costing_method` records the method that costed
+  each movement; older rows stay NULL.
 - New table `inv_kit_components` and `item_type = 'kit'` (see Bundle/Kit). The
   package now requires `ext-bcmath`.
 
