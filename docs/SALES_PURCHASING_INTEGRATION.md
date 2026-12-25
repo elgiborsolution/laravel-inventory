@@ -316,9 +316,10 @@ Contoh tanpa penjelasan khusus menggunakan Accounting/Approval nonaktif.
 | `qtyBonus` | int\|float\|string = 0 | Non-negatif, menambah qty fisik tetapi tidak menambah nilai tagihan. |
 | `unitCost` | int\|float\|string\|null = null | Biaya masuk non-negatif; pembelian dapat menurunkannya dari harga bersih. |
 | `batchId`, `serialId` | ?int = null | Identitas tracking sesuai item. Serial mewakili tepat satu unit termasuk bonus. |
-| `meta` | array = [] | Metadata baris; `_inventory_pricing` dan `_stock_count` dicadangkan. |
+| `meta` | array = [] | Metadata baris; `_inventory_pricing`, `_stock_count`, `_kit`, `_kit_cost` dan `_total_cost` dicadangkan. |
 | `transactionPrice` | int\|float\|string\|null = null | Harga per unit sebelum diskon; bukan otomatis termasuk pajak. |
 | `discountPerUnit` | int\|float\|string = 0 | Harus non-negatif, membutuhkan transactionPrice, tidak melebihi harga. |
+| `totalCost` | int\|float\|string\|null = null | Sejak 4.0.1, hanya baris masuk: total biaya persis (non-negatif) untuk ledger dan cost layer; `unit_cost` diturunkan (6 desimal, hanya tampilan). Bila `unitCost` juga diisi, selisihnya maksimal 0.000001. |
 
 Payload aplikasi untuk penerimaan:
 

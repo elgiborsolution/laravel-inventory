@@ -74,7 +74,7 @@ final class TransferReversalService
                 $bonus = $this->sixDecimals($input->qtyBonus);
                 $discount = $this->sixDecimals($input->discountPerUnit);
                 if ($qty === null || Decimal::cmp($qty, 0) <= 0
-                    || $bonus === null || Decimal::cmp($bonus, 0) !== 0 || $input->meta !== [] || $input->unitCost !== null
+                    || $bonus === null || Decimal::cmp($bonus, 0) !== 0 || $input->meta !== [] || $input->unitCost !== null || $input->totalCost !== null
                     || $input->warehouseId === $data->targetWarehouseId || $input->transactionPrice !== null
                     || $discount === null || Decimal::cmp($discount, 0) !== 0) {
                     throw new \DomainException('Transfer requires positive six-decimal quantities, distinct warehouses, and no cost/bonus/metadata override.');
@@ -175,7 +175,7 @@ final class TransferReversalService
             }
             foreach (DocumentLine::query()->where('document_id', $original->id)->orderBy('line_no')->get() as $oldLine) {
                 $meta = (array) ($oldLine->meta ?? []);
-                if (array_diff(array_keys($meta), ['_kit', '_kit_cost']) !== []) {
+                if (array_diff(array_keys($meta), ['_kit', '_kit_cost', '_total_cost']) !== []) {
                     throw new \DomainException('Reversal of custom line metadata is not supported.');
                 }
                 if (Item::query()->whereKey($oldLine->item_id)->value('item_type') === 'kit') {

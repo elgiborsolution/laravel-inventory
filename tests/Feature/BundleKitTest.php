@@ -236,3 +236,19 @@ test('FR-07 a kit bill cannot change while its components have open reservations
     $manager->defineKit(10, [['item_id' => 1, 'qty' => 3, 'uom_id' => 1]]);
     expect(DB::table('inv_kit_components')->where('kit_item_id', 10)->count())->toBe(1);
 });
+
+test('kit receipt shares sum exactly to the parent total when a share does not divide the component quantity', function (): void {
+    config(['inventory.kits.explode_on_receipt' => true]);
+    $manager = app(InventoryManager::class);
+    $manager->defineKit(10, [
+        ['item_id' => 1, 'qty' => 3, 'uom_id' => 1],
+        ['item_id' => 3, 'qty' => 1, 'uom_id' => 1],
+    ]);
+    $receipt = $manager->post(new DocumentData('purchase_receipt', 1, '2026-08-31', [new LineData(10, 1, 1, 1, unitCost: 20)], 'GR-KIT-EXACT'));
+    $amount = fn(int $itemId): string => ESolution\Inventory\Support\Decimal::sum(StockLedger::query()->where('item_id', $itemId)
+        ->whereIn('document_line_id', $receipt->lines()->select('id'))->pluck('amount'));
+
+    expect($amount(1))->toBe('10.000000')
+        ->and($amount(3))->toBe('10.000000')
+        ->and(DocumentLine::query()->where('document_id', $receipt->id)->where('item_id', 10)->firstOrFail()->meta['_kit_cost'])->toBe('20.000000');
+});

@@ -168,7 +168,7 @@ final class RecipeBatchService
             $actualCost = Decimal::of(StockLedger::query()
                 ->whereIn('document_line_id', $consumption->lines->pluck('id'))
                 ->sum('amount'));
-            // shortcut: the receipt stores qty x this 6-decimal unit cost, so it may differ from $actualCost by < qty x 0.0000005.
+            // The receipt books $actualCost exactly; this 6-decimal unit cost is for display and variances.
             $unitCost = Decimal::div($actualCost, $actualOutputQty);
             $recipe = Recipe::query()->findOrFail($version->recipe_id);
             $outputItem = Item::query()->findOrFail($recipe->output_item_id);
@@ -185,7 +185,7 @@ final class RecipeBatchService
                     (int) $batch->warehouse_id,
                     $actualOutputQty,
                     $outputLocationId,
-                    unitCost: $unitCost,
+                    totalCost: $actualCost,
                     batchId: $batch->output_batch_id === null ? null : (int) $batch->output_batch_id,
                 )],
                 meta: $context,

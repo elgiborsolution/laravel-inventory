@@ -4,7 +4,10 @@ namespace ESolution\Inventory\DTO;
 
 use ESolution\Inventory\Support\Decimal;
 
-/** Quantities and money accept int, float or a decimal string; posting normalises them to 6-decimal strings. */
+/**
+ * Quantities and money accept int, float or a decimal string; posting normalises them to 6-decimal strings.
+ * $totalCost (inbound only) books the line at exactly that amount; unit cost is then derived for display.
+ */
 final class LineData implements \JsonSerializable
 {
     public function __construct(
@@ -20,17 +23,21 @@ final class LineData implements \JsonSerializable
         public array $meta = [],
         public int|float|string|null $transactionPrice = null,
         public int|float|string $discountPerUnit = 0.0,
+        public int|float|string|null $totalCost = null,
     ) {}
 
     /** @return array<string, mixed> */
     public function jsonSerialize(): array
     {
         $values = get_object_vars($this);
-        foreach (['qty', 'qtyBonus', 'unitCost', 'transactionPrice', 'discountPerUnit'] as $key) {
+        foreach (['qty', 'qtyBonus', 'unitCost', 'transactionPrice', 'discountPerUnit', 'totalCost'] as $key) {
             $values[$key] = self::canonical($values[$key]);
         }
         if ($values['transactionPrice'] === null && $values['discountPerUnit'] === '0.000000') {
             unset($values['transactionPrice'], $values['discountPerUnit']);
+        }
+        if ($values['totalCost'] === null) {
+            unset($values['totalCost']);
         }
 
         return $values;

@@ -22,6 +22,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [2026_12_25_000011_add_inventory_integrity_constraints.php](../database/migrations/2026_12_25_000011_add_inventory_integrity_constraints.php): inv_batches, inv_serials, inv_document_lines, inv_cost_layers
 - [2026_12_25_000012_create_inv_kit_components.php](../database/migrations/2026_12_25_000012_create_inv_kit_components.php): inv_kit_components
 - [2026_12_25_000013_add_costing_method_to_inv_stock_ledgers.php](../database/migrations/2026_12_25_000013_add_costing_method_to_inv_stock_ledgers.php): inv_stock_ledgers
+- [2026_12_26_000014_index_inv_stock_ledgers_cost_layer.php](../database/migrations/2026_12_26_000014_index_inv_stock_ledgers_cost_layer.php): inv_stock_ledgers
 
 ### Services and contracts
 

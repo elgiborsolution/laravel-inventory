@@ -388,7 +388,7 @@ final class PostingEngine
             throw new \DomainException('Stock count requires untracked stock in base UOM without bonus or transaction pricing.');
         }
         $meta = $data->meta;
-        if (isset($meta['_inventory_pricing']) || isset($meta['_stock_count']) || isset($meta['_kit']) || isset($meta['_kit_cost'])) {
+        if (isset($meta['_inventory_pricing']) || isset($meta['_stock_count']) || isset($meta['_kit']) || isset($meta['_kit_cost']) || isset($meta['_total_cost'])) {
             throw new \DomainException('Reserved inventory metadata cannot be supplied by callers.');
         }
         $unitCost = $data->unitCost === null ? null : $this->decimalInput($data->unitCost, 'Unit cost must be finite and non-negative.');
@@ -412,6 +412,20 @@ final class PostingEngine
         }
         if ($unitCost !== null && Decimal::cmp($unitCost, 0) < 0) {
             throw new \DomainException('Unit cost must be finite and non-negative.');
+        }
+        if ($data->totalCost !== null) {
+            $totalError = "Line {$lineNo}: Total cost must be a non-negative decimal on an inbound line and match any unit cost.";
+            $totalCost = $this->decimalInput($data->totalCost, $totalError);
+            if ($direction !== 'in' || $isCount || Decimal::cmp($totalCost, 0) < 0) {
+                throw new \DomainException($totalError);
+            }
+            $derived = Decimal::div($totalCost, $qty);
+            if ($unitCost !== null && Decimal::cmp(Decimal::abs(Decimal::sub($unitCost, $derived)), '0.000001') > 0) {
+                throw new \DomainException($totalError);
+            }
+            // The ledger and cost layer take this exact amount; the 6-decimal unit cost is for display.
+            $unitCost = $derived;
+            $meta['_total_cost'] = $totalCost;
         }
         if ($item->item_type === 'kit') {
             if ($direction === 'in' && ! (bool) config('inventory.kits.explode_on_receipt', false)) {
@@ -555,16 +569,13 @@ final class PostingEngine
             $kitQty = $kit->toBaseQty($parent->qty, (int) $parent->uom_id);
             $kitBonus = $kit->toBaseQty($parent->qty_bonus ?? 0, (int) $parent->uom_id);
             $components = $this->kits->components((int) $kit->getKey());
-            // Receipt cost (paid quantity only) is split by cost share, default equal per component line.
+            // Receipt cost (paid quantity only) is split by cost share, default equal per component line;
+            // each share is booked as an exact component total, so the shares sum to the parent total.
             $shares = $direction === 'in'
-                ? KitService::splitCost(Decimal::mul($parent->qty, $parent->unit_cost), $components)
+                ? KitService::splitCost($parent->meta['_total_cost'] ?? Decimal::mul($parent->qty, $parent->unit_cost), $components)
                 : [];
             foreach ($components as $index => $component) {
                 $paidQty = $this->kits->componentQty($component['per_kit'], $kitQty);
-                // shortcut: the ledger stores qty x unit cost at 6 dp, so a share not divisible by qty may drift by < qty x 0.0000005.
-                $unitCost = $direction === 'in' && Decimal::cmp($paidQty, 0) > 0
-                    ? Decimal::div($shares[$index], $paidQty)
-                    : null;
                 $line = $this->createAndValidateLine($document, new LineData(
                     (int) $component['item']->getKey(),
                     (int) $component['item']->base_uom_id,
@@ -572,7 +583,7 @@ final class PostingEngine
                     $paidQty,
                     $parent->storage_location_id === null ? null : (int) $parent->storage_location_id,
                     $this->kits->componentQty($component['per_kit'], $kitBonus),
-                    $unitCost,
+                    totalCost: $shares[$index] ?? null,
                 ), $nextLineNo++, $direction);
                 $line->meta = array_merge($line->meta ?? [], ['_kit' => [
                     'parent_line_no' => (int) $parent->line_no,
@@ -707,7 +718,8 @@ final class PostingEngine
         // Ledger and layers are kept in base UOM; the purchase amount is UOM-independent.
         $quantity = $item->toBaseQty(Decimal::add($line->qty, $line->qty_bonus ?? 0), (int) $line->uom_id);
         $bonusQuantity = $item->toBaseQty($line->qty_bonus ?? 0, (int) $line->uom_id);
-        $purchaseAmount = $costing ? Decimal::mul($line->qty, $line->unit_cost ?? 0) : Decimal::of(0);
+        $purchaseAmount = ! $costing ? Decimal::of(0)
+            : (isset($line->meta['_total_cost']) ? Decimal::of($line->meta['_total_cost']) : Decimal::mul($line->qty, $line->unit_cost ?? 0));
         $blendedUnitCost = $costing ? Decimal::div($purchaseAmount, $quantity) : Decimal::of(0);
 
         if ($this->usesAverageCost($line)) {
@@ -839,6 +851,9 @@ final class PostingEngine
             }
 
             $taken = Decimal::min($remaining, $layer->remaining_qty);
+            // FIFO: a slice that empties its layer takes the layer's remaining value, so the layer ends at exactly 0.
+            $layerValue = $costing && $averageCost === null && Decimal::cmp($taken, $layer->remaining_qty) === 0
+                ? $layer->remainingValue() : null;
             $layer->remaining_qty = Decimal::sub($layer->remaining_qty, $taken);
             $layer->save();
             $last = Decimal::cmp($taken, $remaining) === 0;
@@ -846,7 +861,7 @@ final class PostingEngine
             $bonus = $last ? Decimal::sub($bonusQuantity, $issuedBonus)
                 : Decimal::div(Decimal::mul($bonusQuantity, $taken, Decimal::INTERMEDIATE_SCALE), $totalQuantity);
             $unitCost = $costing ? ($averageCost ?? Decimal::of($layer->unit_cost)) : '0';
-            $amount = $last && $issueValue !== null ? Decimal::sub($issueValue, $issuedAmount) : Decimal::mul($taken, $unitCost);
+            $amount = $last && $issueValue !== null ? Decimal::sub($issueValue, $issuedAmount) : ($layerValue ?? Decimal::mul($taken, $unitCost));
             $this->appendLedger($line, 'out', $taken, $unitCost, $layer->getKey(), $bonus, $amount);
             $issuedAmount = Decimal::add($issuedAmount, $amount);
             $issuedBonus = Decimal::add($issuedBonus, $bonus);

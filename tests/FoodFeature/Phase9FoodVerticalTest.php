@@ -309,3 +309,23 @@ test('RecipeBatch output cost keeps a large IDR component cost exact', function 
     expect(Decimal::of($completed->actual_component_cost))->toBe('370370367.370371')
         ->and(Decimal::of($completed->output_unit_cost))->toBe('123456789.123457');
 });
+
+test('recipe batch receipt books the exact consumption cost and issuing all output returns it', function (string $method): void {
+    config(['inventory.costing.default_method' => $method]);
+    foodReceipt(1, 1, 100, 'EXACT-INGREDIENT');
+    $recipes = app(RecipeService::class);
+    $recipe = $recipes->create('EXACT', 'Exact recipe', 3);
+    $version = $recipes->publish($recipes->createVersion($recipe->id, 3, [new RecipeComponentData(1, 1, 1, 1)])->id);
+    $completed = app(RecipeBatchService::class)->complete(foodBatch('RB-EXACT', $version->id, 3)->id, 3);
+    $amount = fn(Document $document): string => Decimal::sum(StockLedger::query()
+        ->whereIn('document_line_id', $document->lines()->select('id'))->pluck('amount'));
+    $post = fn(string $type, LineData $line, string $key): Document => app(InventoryManager::class)
+        ->post(new DocumentData($type, 1, now()->toDateString(), [$line], $key));
+    if ($method === 'fifo') {
+        $post('purchase_receipt', new LineData(3, 1, 1, 1, unitCost: 7), 'EXACT-LATER');
+    }
+
+    expect($amount($completed->receiptDocument))->toBe('100.000000')
+        ->and(Decimal::of($completed->output_unit_cost))->toBe('33.333333')
+        ->and($amount($post('goods_issue', new LineData(3, 1, 1, 3), 'EXACT-ISSUE')))->toBe('100.000000');
+})->with(['fifo', 'moving_average']);

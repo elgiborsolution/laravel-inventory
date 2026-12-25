@@ -2,6 +2,7 @@
 
 namespace ESolution\Inventory\Models;
 
+use ESolution\Inventory\Support\Decimal;
 use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 
@@ -21,4 +22,17 @@ class CostLayer extends Model
         'remaining_qty' => DecimalCast::class,
         'unit_cost' => DecimalCast::class,
     ];
+
+    /**
+     * FIFO value still on this layer: ledger movements booked against it (receipt, issues, reversals)
+     * less the value negative-stock settlements took from it. Not meaningful under average costing.
+     */
+    public function remainingValue(): string
+    {
+        [, $ledgerValue] = StockLedger::signedTotals(StockLedger::query()->where('cost_layer_id', $this->getKey()));
+        $settled = CostAdjustment::query()->where('receipt_layer_id', $this->getKey())->get()
+            ->map(fn(CostAdjustment $adjustment): string => Decimal::mul($adjustment->settled_qty, $adjustment->actual_unit_cost));
+
+        return Decimal::sub($ledgerValue, Decimal::sum($settled));
+    }
 }

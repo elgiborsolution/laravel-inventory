@@ -176,7 +176,7 @@ final class ProductionOrderService
             $actualCost = Decimal::of(StockLedger::query()
                 ->whereIn('document_line_id', $consumption->lines->pluck('id'))
                 ->sum('amount'));
-            // shortcut: the receipt stores qty x this 6-decimal unit cost, so it may differ from $actualCost by < qty x 0.0000005.
+            // The receipt books $actualCost exactly; this 6-decimal unit cost is for display and variances.
             $unitCost = Decimal::div($actualCost, $actualOutputQty);
             $bom = Bom::query()->findOrFail($version->bom_id);
             $outputItem = Item::query()->findOrFail($bom->output_item_id);
@@ -194,7 +194,7 @@ final class ProductionOrderService
                     (int) $order->warehouse_id,
                     $actualOutputQty,
                     $outputLocationId,
-                    unitCost: $unitCost,
+                    totalCost: $actualCost,
                 )],
                 meta: $context,
             ));

@@ -3,6 +3,22 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.0.1] - 2026-12-26
+
+### Added
+- `LineData` optional named parameter `totalCost` (inbound lines only, non-negative decimal): the ledger
+  amount and cost layer take exactly that total; `unit_cost` is the derived 6-decimal display value. Part
+  of the idempotency hash (canonical 6-decimal string); hashes of lines without it are unchanged.
+- Migration indexing `inv_stock_ledgers.cost_layer_id` on PostgreSQL/SQLite (MySQL already has the
+  foreign-key index). Run `php artisan migrate`.
+
+### Fixed
+- Production Order and Recipe batch receipts book the exact consumption cost (3 units from 100.000000
+  were booked as 99.999999).
+- Kit receipt component shares sum exactly to the parent line total.
+- A FIFO issue that empties a cost layer takes the layer's remaining value, so consuming a whole layer
+  returns exactly what it was received at.
+
 ## [4.0.0] - 2026-12-25
 
 ### Upgrading from 3.x

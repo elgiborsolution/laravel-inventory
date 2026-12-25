@@ -193,6 +193,11 @@ $document = Inventory::post(new DocumentData(
 ));
 ```
 
+When the exact line total is known (e.g. 100.000000 for 3 units), pass
+`totalCost: '100'` instead of `unitCost`: the ledger amount and the cost layer take
+exactly that total and `unit_cost` is the derived 6-decimal display value. Inbound
+lines only; a negative value is rejected.
+
 With Accounting Bridge enabled, caller-owned financial lines can be forwarded
 without Core calculating revenue or tax:
 
