@@ -4,10 +4,22 @@ namespace ESolution\Inventory\Services;
 
 final class ConfigurationDepthResolver
 {
+    /** Canonical top-down level order of each tree. */
+    public const LEVELS = [
+        'organization' => ['holding', 'company', 'business_unit', 'branch', 'outlet', 'department', 'warehouse'],
+        'storage' => ['warehouse', 'zone', 'aisle', 'rack', 'shelf', 'bin', 'pallet'],
+    ];
+
     /** @return list<string> */
     public function validate(array $config): array
     {
         $errors = [];
+        foreach (self::LEVELS as $tree => $levels) {
+            $unknown = array_diff(array_keys((array) ($config[$tree]['levels'] ?? [])), $levels);
+            if ($unknown !== []) {
+                $errors[] = ucfirst($tree) . ' levels contain unknown level(s): ' . implode(', ', $unknown) . '.';
+            }
+        }
         if (! (bool) ($config['organization']['levels']['warehouse'] ?? false)) {
             $errors[] = 'Organization warehouse level is mandatory.';
         }
@@ -37,6 +49,26 @@ final class ConfigurationDepthResolver
         }
 
         return $errors;
+    }
+
+    /**
+     * A new or re-parented tree node must use an enabled level, and its parent must be an active node of a
+     * higher level. Existing nodes are never re-validated, so disabling a level only affects new nodes.
+     */
+    public function assertNodeLevel(string $tree, string $type, ?string $parentType, bool $parentActive = true): void
+    {
+        $levels = self::LEVELS[$tree];
+        $rank = array_search($type, $levels, true);
+        if ($rank === false || ! (bool) config("inventory.{$tree}.levels.{$type}", false)) {
+            throw new \DomainException(ucfirst($tree) . " level '{$type}' is not enabled.");
+        }
+        if ($parentType === null) {
+            return;
+        }
+        $parentRank = array_search($parentType, $levels, true);
+        if (! $parentActive || $parentRank === false || $parentRank >= $rank) {
+            throw new \DomainException(ucfirst($tree) . " level '{$type}' requires an active parent of a higher level.");
+        }
     }
 
     /** @return array{0: string, 1: int} */

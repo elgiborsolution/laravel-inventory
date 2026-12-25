@@ -12,6 +12,8 @@ use ESolution\Inventory\Models\Batch;
 use ESolution\Inventory\Models\Certificate;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\Item;
+use ESolution\Inventory\Models\Organization;
+use ESolution\Inventory\Models\StorageLocation;
 use ESolution\Inventory\Models\Serial;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\ConfigurationDepthResolver;
@@ -116,20 +118,50 @@ test('AC-02 organization and storage depth retain mandatory minimums', function 
         ->and($resolver->validate($invalid))->toContain('Storage warehouse and rack levels are mandatory.');
 });
 
+test('AC-02 organization and storage trees enforce enabled levels and parent/child order', function (): void {
+    $resolver = app(ConfigurationDepthResolver::class);
+    $unknown = config('inventory');
+    $unknown['storage']['levels']['cupboard'] = true;
+    expect($resolver->validate($unknown))->toContain('Storage levels contain unknown level(s): cupboard.');
+
+    config(['inventory.organization.levels.company' => true, 'inventory.storage.levels.zone' => true]);
+    $company = Organization::create(['type' => 'company', 'code' => 'CO', 'name' => 'Company']);
+    $branch = Organization::create(['parent_id' => $company->id, 'type' => 'branch', 'code' => 'BR', 'name' => 'Branch']);
+    $warehouse = Organization::create(['parent_id' => $branch->id, 'type' => 'warehouse', 'code' => 'WH-T', 'name' => 'WH']);
+    $zone = StorageLocation::create(['organization_id' => $warehouse->id, 'type' => 'zone', 'code' => 'Z1', 'name' => 'Zone']);
+    $rack = StorageLocation::create(['organization_id' => $warehouse->id, 'parent_id' => $zone->id, 'type' => 'rack', 'code' => 'R1', 'name' => 'Rack']);
+
+    expect(fn() => Organization::create(['type' => 'holding', 'code' => 'H', 'name' => 'Disabled level']))->toThrow(DomainException::class, 'not enabled')
+        ->and(fn() => Organization::create(['parent_id' => $warehouse->id, 'type' => 'branch', 'code' => 'BAD', 'name' => 'Child above parent']))
+        ->toThrow(DomainException::class, 'higher level')
+        ->and(fn() => StorageLocation::create(['organization_id' => $warehouse->id, 'parent_id' => $rack->id, 'type' => 'zone', 'code' => 'Z2', 'name' => 'Upside down']))
+        ->toThrow(DomainException::class, 'higher level')
+        ->and(fn() => StorageLocation::create(['organization_id' => $branch->id, 'type' => 'rack', 'code' => 'R9', 'name' => 'Not a warehouse']))
+        ->toThrow(DomainException::class, 'warehouse organization')
+        ->and(fn() => StorageLocation::create(['organization_id' => 1, 'parent_id' => $zone->id, 'type' => 'rack', 'code' => 'R8', 'name' => 'Other warehouse parent']))
+        ->toThrow(DomainException::class, 'same warehouse');
+
+    $zone->forceFill(['is_active' => false])->save();
+    expect(fn() => StorageLocation::create(['organization_id' => $warehouse->id, 'parent_id' => $zone->id, 'type' => 'rack', 'code' => 'R2', 'name' => 'Inactive parent']))
+        ->toThrow(DomainException::class, 'active parent');
+});
+
 test('AC-03 disabling a configured level does not delete historical rows', function (): void {
-    DB::table('inv_storage_locations')->insert([
-        'id' => 10,
-        'organization_id' => 1,
-        'type' => 'rack',
-        'code' => 'R-01',
-        'name' => 'Rack 01',
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
+    config(['inventory.storage.levels.zone' => true]);
+    $zone = StorageLocation::create(['organization_id' => 1, 'type' => 'zone', 'code' => 'Z-01', 'name' => 'Zone 01']);
+    $rack = StorageLocation::create(['organization_id' => 1, 'parent_id' => $zone->id, 'type' => 'rack', 'code' => 'R-01', 'name' => 'Rack 01']);
+    $this->postReceipt(externalId: 'AC03-GR', locationId: $rack->id);
 
-    config()->set('inventory.storage.levels.rack', false);
+    config(['inventory.storage.levels.zone' => false]);
 
-    expect(DB::table('inv_storage_locations')->where('id', 10)->exists())->toBeTrue();
+    // Only new nodes are affected; existing nodes, their children, documents and ledger stay intact and usable.
+    expect(fn() => StorageLocation::create(['organization_id' => 1, 'type' => 'zone', 'code' => 'Z-02', 'name' => 'New zone']))
+        ->toThrow(DomainException::class, 'not enabled')
+        ->and(StorageLocation::query()->whereKey([$zone->id, $rack->id])->count())->toBe(2)
+        ->and(StockLedger::query()->where('storage_location_id', $rack->id)->count())->toBe(1);
+    $zone->forceFill(['name' => 'Renamed'])->save();
+    expect($this->postIssue(1, externalId: 'AC03-GI', locationId: $rack->id)->status)->toBe(DocumentStatus::POSTED)
+        ->and(app(InventoryManager::class)->stockCard(1, 1, $rack->id))->toHaveCount(2);
 });
 
 test('AC-04 posted ledger entries reject mutation', function (): void {
