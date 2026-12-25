@@ -13,7 +13,7 @@ test('inventory documents are registered as approvable types when approval-flow 
     // Keyed by the type the approval bridge submits; host entries are kept.
     expect(config('approval-flow.approvable_types'))->toBe([
         'purchase-order' => 'App\\Models\\PurchaseOrder',
-        (new Document())->getMorphClass() => Document::class,
+        (new Document())->getMorphClass() => ['model' => Document::class, 'tenant_column' => 'organization_id'],
     ]);
 });
 

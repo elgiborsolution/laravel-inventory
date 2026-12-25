@@ -103,15 +103,17 @@ approval-flow only writes the approval status to models listed in
 `approval-flow.approvable_types` (or the morph map). When approval-flow is
 installed, Inventory adds `Document` to that list automatically, keyed by
 `Document::getMorphClass()` (the type the bridge submits; the id is the document
-key as a string). Existing host entries are kept. To manage the list yourself,
-set `inventory.approval.register_approvable_types` to `false`.
+key as a string), as
+`['model' => Document::class, 'tenant_column' => 'organization_id']`.
+Existing host entries are kept. To manage the list yourself, set
+`inventory.approval.register_approvable_types` to `false`.
 
-Tenant ownership: `inv_documents` has no `tenant_id` column, so approval-flow's
-ownership check (`tenant_id` on the model) does not apply to Inventory
-documents. The tenant id is resolved by Inventory (`TenantResolver`) and stored
-on the approval instance. Approval-flow's HTTP submit endpoint can also target
-registered Inventory documents, so restrict `Approval.Requests.Create` to
-trusted roles, or turn off auto-registration and use a morph-map alias you control.
+Tenant ownership: approval-flow checks a document's `organization_id` against
+the tenant id from the app's approval-flow `IdentityResolver`, so **that tenant
+id must equal the Inventory `organization_id`** of the documents the user may
+submit. If your tenant model differs, register the entry yourself. You can set
+`'tenant_scoped' => false` to disable the check, but this is not recommended:
+any user allowed to submit approvals could then target any Inventory document.
 
 For Sales reservation, atomic partial fulfillment, walk-in sale, Purchasing
 receipt, and availability examples, see

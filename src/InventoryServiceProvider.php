@@ -117,7 +117,7 @@ final class InventoryServiceProvider extends ServiceProvider
             return;
         }
         config(['approval-flow.approvable_types' => (array) config('approval-flow.approvable_types', [])
-            + [(new Document())->getMorphClass() => Document::class]]);
+            + [(new Document())->getMorphClass() => ['model' => Document::class, 'tenant_column' => 'organization_id']]]);
     }
 
     public function boot(): void
