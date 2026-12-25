@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format follows
   `accounting.table_prefix`.
 - Balance and Stock Card totals are aggregated in SQL instead of loading every
   ledger row under the item lock.
+- `inventory:accounting:validate` queried a non-existent `service_code` column on
+  service accounts; it now joins services by `service_id` and honours `accounting.table_prefix`.
 - Negative-stock cost layers use the document `trx_date` (FIFO order for
   backdated documents).
 
