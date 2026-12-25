@@ -186,6 +186,35 @@ additionalJournalLines: [
 ],
 ```
 
+## HTTP routes and permissions
+
+The package registers no HTTP routes; permission guards are therefore N/A. Host
+applications that expose inventory endpoints must authorize them with
+`Inventory.<Resource>.<Action>` permissions (e.g. `Inventory.Documents.Post`).
+
+## Upgrading
+
+### Unreleased (3.0)
+
+- **Units of measure are converted.** Lines in a non-base UOM are posted to the
+  ledger, cost layers and Stock Card in base units (`qty × factor`, unit cost
+  `÷ factor`) using `inv_uom_conversions` (direct or inverse row). Stock lines
+  whose UOM has no conversion to the item's base UOM are now rejected. Add the
+  missing conversion rows before upgrading.
+- **Goods issues respect reservations.** In `block` negative-stock mode an
+  outbound line may not consume stock reserved (active reservations) for a
+  different `source_type`/`source_id`. Issue fulfilment documents with the
+  reservation's source reference.
+- **Accounting is posted after commit.** Mapping errors still roll back, but an
+  external accounting failure now leaves the inventory document posted and the
+  exception is re-thrown; retry with `Inventory::syncAccounting($documentId)`
+  (idempotent). Inbound journals must include the credit side in
+  `additionalJournalLines`. `source_id` is sent as a string; on PostgreSQL use
+  the laravel-accounting release with a string `source_id` column.
+- Negative-stock cost layers are dated by the document `trx_date`.
+- Custom `AccountingBridge` implementations may implement
+  `Contracts\ValidatesAccountingPosting` to validate inside the transaction.
+
 ## Development checks
 
 For atomic standard FIFO warehouse transfers and exact-cost corrections, see
@@ -204,6 +233,11 @@ composer audit
 composer validate --strict
 composer release:preflight
 ```
+
+Concurrency tests run real parallel PHP workers and need an isolated database:
+`INVENTORY_TEST_DATABASE=inventory_test_x INVENTORY_TEST_DRIVER=mysql|pgsql
+INVENTORY_TEST_HOST=… INVENTORY_TEST_PASSWORD=… vendor/bin/pest tests/Feature/Phase1ConcurrencyTest.php`
+(CI runs them on MySQL 8.4 and PostgreSQL 16).
 
 The fresh baseline migrations are intended for new installations. Migration of
 legacy production data is outside the baseline package.

@@ -92,6 +92,56 @@ jobs:
       - name: Static analysis
         run: composer analyse
 
+  concurrency:
+    name: Concurrency (${{ matrix.driver }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: mysql
+            port: '3306'
+          - driver: pgsql
+            port: '5432'
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: inventory_test_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -proot" --health-interval=5s --health-timeout=5s --health-retries=20
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: root
+          POSTGRES_PASSWORD: root
+          POSTGRES_DB: inventory_test_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U root" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      INVENTORY_TEST_DATABASE: inventory_test_ci
+      INVENTORY_TEST_DRIVER: ${{ matrix.driver }}
+      INVENTORY_TEST_HOST: 127.0.0.1
+      INVENTORY_TEST_PORT: ${{ matrix.port }}
+      INVENTORY_TEST_USER: root
+      INVENTORY_TEST_PASSWORD: root
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql, pdo_pgsql
+          coverage: none
+          tools: composer:v2
+      - run: composer update --prefer-dist --no-interaction --no-progress
+      # Multi-process race tests: each worker is a separate PHP process with its own connection.
+      - run: >-
+          vendor/bin/pest tests/Feature/Phase1ConcurrencyTest.php tests/Feature/TransferConcurrencyTest.php
+          tests/Feature/PostingCorrectnessTest.php tests/Feature/Phase4SalesPurchasingIntegrationTest.php
+
   style:
     name: Coding standard
     runs-on: ubuntu-latest

@@ -29,6 +29,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `all(): array`
 - [ESolution\Inventory\Services\InventoryManager](../src/Services/InventoryManager.php)
   - `post(ESolution\Inventory\DTO\DocumentData $data): ESolution\Inventory\Models\Document`
+  - `syncAccounting(int $documentId): ?string`
   - `transfer(ESolution\Inventory\DTO\TransferData $data): ESolution\Inventory\Models\Document`
   - `reverse(ESolution\Inventory\DTO\ReversalRequest $request): ESolution\Inventory\Models\Document`
   - `resumeApproved(int $documentId): ESolution\Inventory\Models\Document`
@@ -47,6 +48,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [ESolution\Inventory\Services\PostingEngine](../src/Services/PostingEngine.php)
   - `post(ESolution\Inventory\DTO\DocumentData $data): ESolution\Inventory\Models\Document`
   - `resumeApproved(int $documentId): ESolution\Inventory\Models\Document`
+  - `syncAccounting(int $documentId): ?string`
 - [ESolution\Inventory\Services\ReservationService](../src/Services/ReservationService.php)
   - `reserve(int $itemId, float $qty, int $warehouseId, string $sourceType, string $sourceId): ESolution\Inventory\Models\Reservation`
   - `release(int $id, ?float $qty [optional]): ESolution\Inventory\Models\Reservation`
@@ -98,6 +100,8 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `resolve(ESolution\Inventory\Models\DocumentLine $line): ?ESolution\Inventory\Contracts\MovementPolicy`
   - `resolvedModel(ESolution\Inventory\Models\DocumentLine $line): string`
 - [ESolution\Inventory\Contracts\OwnershipNeutralMovementPolicy](../src/Contracts/OwnershipNeutralMovementPolicy.php)
+- [ESolution\Inventory\Contracts\ValidatesAccountingPosting](../src/Contracts/ValidatesAccountingPosting.php)
+  - `validate(ESolution\Inventory\Models\Document $document, ESolution\Inventory\DTO\AccountingPostingData $data): void`
 
 ## asset
 

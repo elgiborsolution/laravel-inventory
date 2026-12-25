@@ -8,6 +8,7 @@ use ESolution\Inventory\Contracts\ApprovalBridge;
 use ESolution\Inventory\Contracts\DocumentTypeRegistry;
 use ESolution\Inventory\Contracts\MovementPolicyRegistry;
 use ESolution\Inventory\Contracts\OwnershipNeutralMovementPolicy;
+use ESolution\Inventory\Contracts\ValidatesAccountingPosting;
 use ESolution\Inventory\Drivers\Costing\MovingAverageDriver;
 use ESolution\Inventory\DTO\AccountingPostingData;
 use ESolution\Inventory\DTO\ApprovalContext;
@@ -22,6 +23,7 @@ use ESolution\Inventory\Models\CostLayer;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\Item;
+use ESolution\Inventory\Models\Reservation;
 use ESolution\Inventory\Models\Serial;
 use ESolution\Inventory\Models\StockLedger;
 use Illuminate\Database\Eloquent\Builder;
@@ -243,31 +245,67 @@ final class PostingEngine
             throw new \DomainException('One receipt cannot mix owned and ownership-neutral stock lines.');
         }
 
-        $context = (array) ($document->meta['_accounting_context'] ?? []);
-        $totalCost = (float) StockLedger::query()
-            ->whereIn('document_line_id', $document->lines()->select('id'))
-            ->sum('amount');
-        if (! $hasOwnershipNeutralReceipt) {
-            $this->accounting->post($document, new AccountingPostingData(
-                totalCost: $totalCost,
-                direction: $direction,
-                additionalJournalLines: (array) ($context['additional_journal_lines'] ?? []),
-                serviceCode: isset($context['service_code']) ? (string) $context['service_code'] : null,
-                tenantIdentity: $context['tenant_identity'] ?? null,
-            ));
-        }
-
         foreach ($stockLines as $line) {
             $this->stockCards->refresh($line);
         }
 
+        $meta = $document->meta ?? [];
+        $meta['_accounting_context']['skip'] = $hasOwnershipNeutralReceipt;
         $this->workflow->transition($document, DocumentStatus::POSTED);
         $document->forceFill([
+            'meta' => $meta,
             'posted_at' => now(),
             'posting_completed_at' => now(),
         ])->save();
 
+        $accountingData = $this->accountingData($document);
+        if ($accountingData !== null) {
+            // Validate mappings inside the transaction so bad configuration still rolls the posting back.
+            if ($this->accounting instanceof ValidatesAccountingPosting) {
+                $this->accounting->validate($document, $accountingData);
+            }
+        }
+
         DocumentPosted::dispatchAfterCommit($document->refresh()->load('lines'));
+        if ($accountingData !== null) {
+            // The journal may live on another connection: post it only once inventory has committed,
+            // so a deadlock retry or rollback can never leave an orphan or duplicate journal.
+            // Registered after DocumentPosted so an accounting failure cannot suppress the event.
+            $document->getConnection()->afterCommit(fn() => $this->accounting->post($document, $accountingData));
+        }
+    }
+
+    /**
+     * Re-send the journal of a posted document, e.g. after the accounting call failed post-commit.
+     * Idempotent: the bridge returns the existing journal for the same (source_type, source_id).
+     */
+    public function syncAccounting(int $documentId): ?string
+    {
+        $document = Document::query()->findOrFail($documentId);
+        if ($document->posting_completed_at === null) {
+            throw new \DomainException('Only a posted document can be sent to accounting.');
+        }
+        $data = $this->accountingData($document);
+
+        return $data === null ? null : $this->accounting->post($document, $data);
+    }
+
+    private function accountingData(Document $document): ?AccountingPostingData
+    {
+        $context = (array) ($document->meta['_accounting_context'] ?? []);
+        if ((bool) ($context['skip'] ?? false)) {
+            return null;
+        }
+
+        return new AccountingPostingData(
+            totalCost: (float) StockLedger::query()
+                ->whereIn('document_line_id', $document->lines()->select('id'))
+                ->sum('amount'),
+            direction: $this->documentTypes->get($document->document_type)->direction,
+            additionalJournalLines: (array) ($context['additional_journal_lines'] ?? []),
+            serviceCode: isset($context['service_code']) ? (string) $context['service_code'] : null,
+            tenantIdentity: $context['tenant_identity'] ?? null,
+        );
     }
 
     private function createAndValidateLine(
@@ -319,6 +357,10 @@ final class PostingEngine
         }
         if ($direction === 'in' && $item->item_type === 'stock' && ($unitCost === null || $unitCost < 0)) {
             throw new \DomainException("Line {$lineNo}: inbound stock requires a non-negative unit cost.");
+        }
+
+        if ($item->item_type === 'stock') {
+            $this->baseUomFactor($item, $data->uomId);
         }
 
         $batch = $data->batchId === null ? null : Batch::query()->findOrFail($data->batchId);
@@ -423,13 +465,7 @@ final class PostingEngine
         if ($scope === 'rack' || ($physical && $line->storage_location_id !== null)) {
             $query->where('storage_location_id', $line->storage_location_id);
         }
-        $quantity = 0.0;
-        $value = 0.0;
-        foreach ($query->get() as $entry) {
-            $sign = $entry->direction === 'in' ? 1 : -1;
-            $quantity += $sign * (float) $entry->qty;
-            $value += $sign * (float) $entry->amount;
-        }
+        [$quantity, $value] = StockLedger::signedTotals($query);
         $value -= (float) CostAdjustment::query()->where('item_id', $line->item_id)
             ->where('scope_type', $scope)->where('scope_id', $id)->sum('amount_delta');
 
@@ -463,7 +499,9 @@ final class PostingEngine
             (int) $line->warehouse_id,
             $line->storage_location_id === null ? null : (int) $line->storage_location_id,
         );
-        $quantity = (float) $line->qty + (float) $line->qty_bonus;
+        $factor = $this->baseUomFactor(Item::query()->findOrFail($line->item_id), (int) $line->uom_id);
+        // Ledger and layers are kept in base UOM; the purchase amount is UOM-independent.
+        $quantity = ((float) $line->qty + (float) $line->qty_bonus) * $factor;
         $purchaseAmount = (float) $line->qty * (float) $line->unit_cost;
         $blendedUnitCost = $costing ? $purchaseAmount / $quantity : 0.0;
 
@@ -489,7 +527,7 @@ final class PostingEngine
 
         $this->settleNegativeLayers($layer);
 
-        $this->appendLedger($line, 'in', $quantity, $blendedUnitCost, $layer->getKey(), (float) $line->qty_bonus, round($costing ? $purchaseAmount : 0.0, 6));
+        $this->appendLedger($line, 'in', $quantity, $blendedUnitCost, $layer->getKey(), (float) $line->qty_bonus * $factor, round($costing ? $purchaseAmount : 0.0, 6));
     }
 
     private function settleNegativeLayers(CostLayer $receiptLayer): void
@@ -539,8 +577,12 @@ final class PostingEngine
             (int) $line->warehouse_id,
             $line->storage_location_id === null ? null : (int) $line->storage_location_id,
         );
-        $remaining = (float) $line->qty + (float) $line->qty_bonus;
+        $item = Item::query()->findOrFail($line->item_id);
+        $factor = $this->baseUomFactor($item, (int) $line->uom_id);
+        $remaining = ((float) $line->qty + (float) $line->qty_bonus) * $factor;
         $totalQuantity = $remaining;
+        $bonusQuantity = (float) $line->qty_bonus * $factor;
+        $this->assertNotReservedForOthers($line, $remaining);
 
         if ($line->storage_location_id !== null) {
             [$physicalQty] = $this->balance($line, true);
@@ -563,7 +605,6 @@ final class PostingEngine
             $averageAmount = round(min($result->amount, max(0.0, $balanceValue)), 6);
         }
         $issuedAmount = 0.0;
-        $item = Item::query()->findOrFail($line->item_id);
         $layersQuery = CostLayer::query()
             ->where('inv_cost_layers.item_id', $line->item_id)
             ->where('inv_cost_layers.scope_type', $scopeType)
@@ -583,7 +624,7 @@ final class PostingEngine
             $taken = min($remaining, (float) $layer->remaining_qty);
             $layer->remaining_qty = (float) $layer->remaining_qty - $taken;
             $layer->save();
-            $bonus = (float) $line->qty_bonus * ($taken / $totalQuantity);
+            $bonus = $bonusQuantity * ($taken / $totalQuantity);
             $unitCost = $costing ? ($averageCost ?? (float) $layer->unit_cost) : 0.0;
             $amount = $averageAmount === null ? null : ($remaining - $taken < 0.0000001
                 ? round($averageAmount - $issuedAmount, 6) : round($taken * $unitCost, 6));
@@ -619,13 +660,62 @@ final class PostingEngine
             'received_qty' => 0,
             'remaining_qty' => -$remaining,
             'unit_cost' => $lastKnownCost,
-            'received_at' => now(),
+            'received_at' => Document::query()->findOrFail($line->document_id)->trx_date,
             'source_document_id' => $line->document_id,
             'batch_id' => $line->batch_id,
             'is_negative' => true,
         ]);
-        $bonus = (float) $line->qty_bonus * ($remaining / $totalQuantity);
+        $bonus = $bonusQuantity * ($remaining / $totalQuantity);
         $this->appendLedger($line, 'out', $remaining, $costing ? (float) $lastKnownCost : 0.0, $negativeLayer->getKey(), $bonus);
+    }
+
+    /**
+     * Base units per one unit of $uomId for the item (BOX of 12 => 12.0).
+     * shortcut: direct or inverse conversion rows only, no multi-hop paths; add graph search if hosts need chains.
+     */
+    private function baseUomFactor(Item $item, int $uomId): float
+    {
+        $baseUomId = (int) $item->base_uom_id;
+        if ($uomId === $baseUomId) {
+            return 1.0;
+        }
+        $conversions = DB::table('inv_uom_conversions')->where('item_id', $item->getKey());
+        $factor = (clone $conversions)->where('from_uom_id', $uomId)->where('to_uom_id', $baseUomId)->value('factor');
+        if ($factor !== null && (float) $factor > 0) {
+            return (float) $factor;
+        }
+        $inverse = (clone $conversions)->where('from_uom_id', $baseUomId)->where('to_uom_id', $uomId)->value('factor');
+        if ($inverse !== null && (float) $inverse > 0) {
+            return 1 / (float) $inverse;
+        }
+
+        throw new \DomainException("Item {$item->getKey()} has no conversion from UOM {$uomId} to its base UOM.");
+    }
+
+    /** Stock reserved by other sources is not available to this issue (its own source's reservations are). */
+    private function assertNotReservedForOthers(DocumentLine $line, float $quantity): void
+    {
+        if (config('inventory.policies.negative_stock.mode', 'block') === 'allow') {
+            return;
+        }
+        $document = Document::query()->findOrFail($line->document_id);
+        $reservedForOthers = (float) Reservation::query()
+            ->where('item_id', $line->item_id)
+            ->where('warehouse_id', $line->warehouse_id)
+            ->where('status', 'active')
+            ->when($document->source_id !== null, fn(Builder $query) => $query
+                ->where(fn(Builder $query) => $query->where('source_type', '!=', $document->source_type)
+                    ->orWhere('source_id', '!=', (string) $document->source_id)))
+            ->selectRaw('COALESCE(SUM(reserved_qty - consumed_qty - released_qty), 0) AS aggregate')
+            ->value('aggregate');
+        if ($reservedForOthers <= 0) {
+            return;
+        }
+        [$onHand] = StockLedger::signedTotals(StockLedger::query()
+            ->where('item_id', $line->item_id)->where('warehouse_id', $line->warehouse_id));
+        if ($onHand - $reservedForOthers + 0.0000001 < $quantity) {
+            throw new \DomainException('Insufficient unreserved stock for inventory issue.');
+        }
     }
 
     private function appendLedger(

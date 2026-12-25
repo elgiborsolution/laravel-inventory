@@ -30,14 +30,16 @@ abstract class TestCase extends Orchestra
                 throw new \RuntimeException('Real-database tests require an isolated inventory_test_* database.');
             }
             $app['config']->set('database.default', 'testing');
+            $pgsql = getenv('INVENTORY_TEST_DRIVER') === 'pgsql';
             $app['config']->set('database.connections.testing', [
-                'driver' => 'mysql', 'host' => getenv('INVENTORY_TEST_HOST') ?: '127.0.0.1',
-                'port' => getenv('INVENTORY_TEST_PORT') ?: '3306', 'database' => $database,
+                'driver' => $pgsql ? 'pgsql' : 'mysql', 'host' => getenv('INVENTORY_TEST_HOST') ?: '127.0.0.1',
+                'port' => getenv('INVENTORY_TEST_PORT') ?: ($pgsql ? '5432' : '3306'), 'database' => $database,
                 'username' => getenv('INVENTORY_TEST_USER') ?: 'root',
                 'password' => getenv('INVENTORY_TEST_PASSWORD') ?: '',
                 'prefix' => getenv('INVENTORY_TEST_PREFIX') ?: '',
-                'charset' => 'utf8mb4', 'collation' => 'utf8mb4_unicode_ci', 'strict' => true,
-            ]);
+            ] + ($pgsql
+                ? ['charset' => 'utf8', 'search_path' => 'public', 'sslmode' => 'disable']
+                : ['charset' => 'utf8mb4', 'collation' => 'utf8mb4_unicode_ci', 'strict' => true]));
 
             return;
         }

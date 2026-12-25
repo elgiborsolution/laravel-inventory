@@ -2,6 +2,7 @@
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use ESolution\Inventory\DTO\DocumentData;
 use ESolution\Inventory\DTO\LineData;
 use ESolution\Inventory\DTO\ReversalRequest;
 use ESolution\Inventory\DTO\TransferData;
@@ -42,10 +43,19 @@ $manager = app(InventoryManager::class);
 if ($readyFile = getenv('INVENTORY_WORKER_READY')) {
     touch($readyFile);
 }
+if ($mode = getenv('INVENTORY_WORKER_NEGATIVE_STOCK')) {
+    config(['inventory.policies.negative_stock.mode' => $mode]);
+}
 try {
-    $document = $argv[1] === 'reverse'
-        ? $manager->reverse(new ReversalRequest((int) $argv[2], 'Concurrent cancellation'))
-        : $manager->transfer(new TransferData(1, 2, '2026-09-30', $argv[2], [new LineData(1, 1, 1, 3)]));
+    // Arguments use "a:b" pairs where an operation needs two values.
+    [$first, $second] = array_pad(explode(':', (string) $argv[2], 2), 2, null);
+    $document = match ($argv[1]) {
+        'reverse' => $manager->reverse(new ReversalRequest((int) $first, 'Concurrent cancellation')),
+        'issue' => $manager->post(new DocumentData('goods_issue', 1, '2026-09-30', [new LineData(1, 1, 1, (float) $second)], externalId: $first)),
+        'consume' => $manager->consume((int) $first, 3, (string) $second),
+        'resume' => $manager->resumeApproved((int) $first),
+        default => $manager->transfer(new TransferData(1, 2, '2026-09-30', $argv[2], [new LineData(1, 1, 1, 3)])),
+    };
     echo json_encode(['id' => $document->id], JSON_THROW_ON_ERROR);
 } catch (DomainException $exception) {
     echo json_encode(['rejected' => $exception->getMessage()], JSON_THROW_ON_ERROR);

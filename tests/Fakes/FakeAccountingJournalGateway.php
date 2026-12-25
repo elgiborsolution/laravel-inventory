@@ -20,6 +20,9 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
 
     public bool $rejectDuplicateReversal = true;
 
+    /** @var array<string, string> journal ids by "source_type#source_id", like acc_journal_entries */
+    private array $journalsBySource = [];
+
     public function post(array $payload, mixed $tenantIdentity = null): string
     {
         if ($this->postException !== null) {
@@ -27,8 +30,10 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
         }
 
         $this->posts[] = ['payload' => $payload, 'tenant' => $tenantIdentity];
+        $id = 'journal-' . count($this->posts);
+        $this->journalsBySource[($payload['source_type'] ?? '') . '#' . ($payload['source_id'] ?? '')] = $id;
 
-        return 'journal-' . count($this->posts);
+        return $id;
     }
 
     public function reverse(string $journalId, string $reason, mixed $tenantIdentity = null): void
@@ -42,6 +47,6 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
 
     public function findOriginalJournalId(string $sourceType, int|string $sourceId): ?string
     {
-        return $this->originalJournalId;
+        return $this->originalJournalId ?? $this->journalsBySource[$sourceType . '#' . $sourceId] ?? null;
     }
 }

@@ -25,6 +25,10 @@ function businessPost(string $type, string $key, float $qty, ?float $cost = null
         '2026-10-01',
         [new LineData(1, 1, 1, $qty, unitCost: $cost, transactionPrice: $price, discountPerUnit: $discount)],
         externalId: $key,
+        // Inbound journals need the caller-owned credit side to balance the inventory debit.
+        additionalJournalLines: $type === 'purchase'
+            ? [['mapping_key' => 'purchase_credit_ap_k', 'amount' => round($qty * ($cost ?? (float) $price - $discount), 6)]]
+            : [],
     ));
 }
 

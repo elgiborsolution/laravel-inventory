@@ -1,7 +1,84 @@
 <?php
 
-test('two workers cannot consume the same FIFO layer quantity')->todo('Requires a multi-connection MySQL/PostgreSQL concurrency harness.');
-test('two workers cannot over-consume one reservation')->todo('Requires a multi-connection MySQL/PostgreSQL concurrency harness.');
-test('two workers cannot post the same negative-stock issue inconsistently')->todo('Requires a multi-connection MySQL/PostgreSQL concurrency harness.');
-test('two workers cannot create conflicting Stock Card rows')->todo('Requires a multi-connection MySQL/PostgreSQL concurrency harness.');
-test('two workers resuming one approved document post it exactly once')->todo('Sequential duplicate delivery is covered; parallel worker coverage requires a real database.');
+use ESolution\Inventory\Bridges\ExternalApprovalBridge;
+use ESolution\Inventory\Contracts\ApprovalBridge;
+use ESolution\Inventory\Contracts\ApprovalWorkflowGateway;
+use ESolution\Inventory\Models\CostLayer;
+use ESolution\Inventory\Models\Document;
+use ESolution\Inventory\Models\Reservation;
+use ESolution\Inventory\Models\StockLedger;
+use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Tests\Fakes\FakeApprovalWorkflowGateway;
+use Illuminate\Support\Facades\DB;
+
+require_once dirname(__DIR__) . '/Support/concurrency.php';
+
+// Each worker is a separate PHP process with its own database connection (see tests/Support/concurrency.php).
+beforeEach(function (): void {
+    if (! getenv('INVENTORY_TEST_DATABASE')) {
+        $this->markTestSkipped('Requires an isolated MySQL/PostgreSQL database via INVENTORY_TEST_DATABASE.');
+    }
+    $this->installInventorySchema();
+    $this->postReceipt(5, 10);
+});
+
+test('two workers cannot consume the same FIFO layer quantity', function (): void {
+    $results = concurrentStockOperations([['issue', 'GI-RACE-A:3'], ['issue', 'GI-RACE-B:3']]);
+
+    expect(count(array_filter($results, fn($result) => isset($result['id']))))->toBe(1)
+        ->and(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(1)
+        ->and((float) CostLayer::query()->sole()->remaining_qty)->toBe(2.0)
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(2.0);
+});
+
+test('two workers cannot over-consume one reservation', function (): void {
+    $reservation = app(InventoryManager::class)->reserve(1, 4, 1, 'App\\Models\\SalesOrder', 'SO-RACE');
+
+    $results = concurrentStockOperations([
+        ['consume', $reservation->id . ':SHIP-A'],
+        ['consume', $reservation->id . ':SHIP-B'],
+    ]);
+
+    expect(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(1)
+        ->and((float) Reservation::query()->findOrFail($reservation->id)->consumed_qty)->toBe(3.0);
+});
+
+test('two workers cannot post the same negative-stock issue inconsistently', function (): void {
+    $results = concurrentStockOperations(
+        [['issue', 'GI-NEG:7'], ['issue', 'GI-NEG:7']],
+        ['INVENTORY_WORKER_NEGATIVE_STOCK' => 'allow'],
+    );
+
+    expect($results[0]['id'] ?? null)->not->toBeNull()
+        ->and($results[1]['id'] ?? null)->toBe($results[0]['id'])
+        ->and(Document::query()->where('external_id', 'GI-NEG')->count())->toBe(1)
+        ->and((float) StockLedger::query()->where('direction', 'out')->sum('qty'))->toBe(7.0)
+        ->and((float) CostLayer::query()->where('is_negative', true)->sole()->remaining_qty)->toBe(-2.0);
+});
+
+test('two workers cannot create conflicting Stock Card rows', function (): void {
+    concurrentStockOperations([['issue', 'GI-CARD-A:1'], ['issue', 'GI-CARD-B:1']]);
+
+    $cards = DB::table('inv_stock_cards')->where('item_id', 1)->get();
+    expect($cards)->toHaveCount(1)
+        ->and((float) $cards[0]->running_qty)->toBe(3.0);
+});
+
+test('two workers resuming one approved document post it exactly once', function (): void {
+    $gateway = new FakeApprovalWorkflowGateway();
+    $gateway->requireApproval();
+    app()->instance(ApprovalWorkflowGateway::class, $gateway);
+    app()->instance(ApprovalBridge::class, new ExternalApprovalBridge($gateway));
+    app()->forgetInstance(\ESolution\Inventory\Services\PostingEngine::class);
+    app()->forgetInstance(InventoryManager::class);
+    $document = $this->postReceipt(2, 10, externalId: 'GR-APPROVAL');
+    // Simulate the approval callback without resuming in this process.
+    DB::table('inv_documents')->where('id', $document->id)->update(['status' => 'approved']);
+
+    $results = concurrentStockOperations([['resume', $document->id], ['resume', $document->id]]);
+
+    expect($results[0]['id'] ?? null)->toBe($document->id)
+        ->and($results[1]['id'] ?? null)->toBe($document->id)
+        ->and(StockLedger::query()->whereIn('document_line_id', $document->lines()->select('id'))->count())->toBe(1)
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(7.0);
+});

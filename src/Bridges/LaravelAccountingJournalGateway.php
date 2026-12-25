@@ -37,9 +37,9 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway
     public function findOriginalJournalId(string $sourceType, int|string $sourceId): ?string
     {
         $id = DB::connection(config('inventory.accounting.connection'))
-            ->table('acc_journal_entries')
+            ->table(config('accounting.table_prefix', 'acc_') . 'journal_entries')
             ->where('source_type', $sourceType)
-            ->where('source_id', $sourceId)
+            ->where('source_id', (string) $sourceId)
             ->where('is_reversal', false)
             ->value('id');
 

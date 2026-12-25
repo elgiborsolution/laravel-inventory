@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Fixed
+- Line quantities and unit costs in a non-base UOM are converted to the item's
+  base UOM via `inv_uom_conversions`; lines without a conversion path are rejected.
+- Goods issues no longer consume quantity reserved for other source documents.
+- Accounting journals are posted after the inventory transaction commits, so
+  deadlock retries/rollbacks cannot leave orphan or duplicate journals; posting
+  is idempotent per `(source_type, source_id)`.
+- `source_id` is sent to accounting as a string; the journal lookup honours
+  `accounting.table_prefix`.
+- Balance and Stock Card totals are aggregated in SQL instead of loading every
+  ledger row under the item lock.
+- Negative-stock cost layers use the document `trx_date` (FIFO order for
+  backdated documents).
+
+### Added
+- `Inventory::syncAccounting($documentId)` to retry a failed post-commit journal.
+- `Contracts\ValidatesAccountingPosting` (optional, in-transaction validation).
+- Inbound journals without caller credit lines are rejected before posting.
+- Real multi-process concurrency tests (FIFO, reservation, negative stock,
+  Stock Card, approval resume) and a MySQL/PostgreSQL CI job; the test harness
+  supports `INVENTORY_TEST_DRIVER=pgsql`.
+
+### Changed (breaking)
+- See README "Upgrading": UOM conversion, reservation-aware issues, and
+  post-commit accounting semantics.

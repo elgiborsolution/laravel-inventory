@@ -6,13 +6,14 @@ use ESolution\Inventory\Bridges\Support\MappingKeyGuard;
 use ESolution\Inventory\Bridges\Support\ServiceCodeResolver;
 use ESolution\Inventory\Contracts\AccountingBridge;
 use ESolution\Inventory\Contracts\AccountingJournalGateway;
+use ESolution\Inventory\Contracts\ValidatesAccountingPosting;
 use ESolution\Inventory\DTO\AccountingPostingData;
 use ESolution\Inventory\Exceptions\AccountingMappingIncompleteException;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\StockLedger;
 
-final class ExternalAccountingBridge implements AccountingBridge
+final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccountingPosting
 {
     public function __construct(
         private readonly AccountingJournalGateway $gateway,
@@ -20,7 +21,25 @@ final class ExternalAccountingBridge implements AccountingBridge
         private readonly MappingKeyGuard $mappingKeys,
     ) {}
 
+    public function validate(Document $document, AccountingPostingData $data): void
+    {
+        $this->payload($document, $data);
+    }
+
     public function post(Document $document, AccountingPostingData $data): ?string
+    {
+        $payload = $this->payload($document, $data);
+        if ($payload === null) {
+            return null;
+        }
+        // Idempotent per source document: a retry or re-sync never creates a second journal.
+        $existing = $this->gateway->findOriginalJournalId($payload['source_type'], $payload['source_id']);
+
+        return $existing ?? $this->gateway->post($payload, $data->tenantIdentity);
+    }
+
+    /** @return array{service_code: string, trx_date: ?string, source_type: string, source_id: string, items: array<int, mixed>}|null */
+    private function payload(Document $document, AccountingPostingData $data): ?array
     {
         if (in_array($document->document_type, ['stock_count', 'stock_opname'], true)
             && ! StockLedger::query()->whereIn('document_line_id', $document->lines()->select('id'))->exists()) {
@@ -44,15 +63,21 @@ final class ExternalAccountingBridge implements AccountingBridge
             'positive_adjustment', 'negative_adjustment', 'stock_count', 'stock_opname', 'supplier_return', 'purchase_return',
         ], true)) {
             $inventoryLines = $this->businessLines($document, $serviceCode);
+        } elseif ($data->direction === 'in' && $data->totalCost > 0 && $data->additionalJournalLines === []) {
+            // The receipt journal only carries the inventory debit; the caller owns the credit side.
+            throw new AccountingMappingIncompleteException(
+                "Inbound '{$document->document_type}' accounting requires additionalJournalLines with the credit side (e.g. payable).",
+            );
         }
 
-        return $this->gateway->post([
+        return [
             'service_code' => $serviceCode,
             'trx_date' => $document->trx_date?->toDateString(),
             'source_type' => $document->getMorphClass(),
-            'source_id' => $document->getKey(),
+            // String key: laravel-accounting stores source_id as a string/uuid column.
+            'source_id' => (string) $document->getKey(),
             'items' => array_merge($data->additionalJournalLines, $inventoryLines),
-        ], $data->tenantIdentity);
+        ];
     }
 
     /** @return list<array{mapping_key: string, amount: float}> */
@@ -98,7 +123,7 @@ final class ExternalAccountingBridge implements AccountingBridge
     {
         $journalId = $this->gateway->findOriginalJournalId(
             $originalDocument->getMorphClass(),
-            $originalDocument->getKey(),
+            (string) $originalDocument->getKey(),
         );
         if ($journalId === null) {
             return;

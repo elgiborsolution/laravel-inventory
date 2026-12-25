@@ -98,7 +98,7 @@ test('fulfillment idempotency payload conflict is rejected', function (): void {
 });
 
 test('failed Goods Issue rolls back both stock effects and reservation consumption', function (): void {
-    $this->postReceipt(3, externalId: 'AC4-ROLLBACK-GR');
+    $this->postReceipt(6, externalId: 'AC4-ROLLBACK-GR');
     $manager = app(InventoryManager::class);
     $reservation = $manager->reserve(1, 3, 1, 'App\\Models\\SalesOrder', 'SO-AC4-ROLLBACK');
 
@@ -112,7 +112,7 @@ test('failed Goods Issue rolls back both stock effects and reservation consumpti
         ->and((float) $reservation->refresh()->remaining_qty)->toBe(3.0);
 });
 
-test('accounting failure rolls back the linked reservation consumption', function (): void {
+test('accounting failure after commit keeps the issue and its reservation consumption consistent', function (): void {
     $this->postReceipt(3, externalId: 'AC4-ACCOUNTING-GR');
     $manager = app(InventoryManager::class);
     $reservation = $manager->reserve(1, 3, 1, 'App\\Models\\SalesOrder', 'SO-AC4-ACCOUNTING');
@@ -129,10 +129,10 @@ test('accounting failure rolls back the linked reservation consumption', functio
         [new ReservationConsumptionData($reservation->getKey(), 1, 3, 'SHIPMENT-ACCOUNTING')],
     )))->toThrow(DomainException::class, 'Accounting unavailable');
 
-    expect(Document::query()->where('external_id', 'AC4-ACCOUNTING-GI')->doesntExist())->toBeTrue()
-        ->and(ReservationConsumption::query()->count())->toBe(0)
-        ->and((float) $reservation->refresh()->consumed_qty)->toBe(0.0)
-        ->and(StockLedger::query()->where('direction', 'out')->count())->toBe(0);
+    expect(Document::query()->where('external_id', 'AC4-ACCOUNTING-GI')->exists())->toBeTrue()
+        ->and(ReservationConsumption::query()->count())->toBe(1)
+        ->and((float) $reservation->refresh()->consumed_qty)->toBe(3.0)
+        ->and(StockLedger::query()->where('direction', 'out')->count())->toBe(1);
 });
 
 test('approval pause defers reservation consumption until approved posting resumes', function (): void {

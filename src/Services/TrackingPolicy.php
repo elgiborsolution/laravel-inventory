@@ -131,8 +131,8 @@ final class TrackingPolicy
             // Correlated subselect for the batch expiry so FEFO ordering no
             // longer depends on the removed left join.
             $expirySql = '(select eb.expires_at from inv_batches as eb where eb.id = inv_cost_layers.batch_id)';
-            $query->orderByRaw('CASE WHEN '.$expirySql.' IS NULL THEN 1 ELSE 0 END')
-                ->orderByRaw($expirySql.' asc')
+            $query->orderByRaw('CASE WHEN ' . $expirySql . ' IS NULL THEN 1 ELSE 0 END')
+                ->orderByRaw($expirySql . ' asc')
                 ->orderBy('inv_cost_layers.received_at')
                 ->orderBy('inv_cost_layers.id');
         } else {
