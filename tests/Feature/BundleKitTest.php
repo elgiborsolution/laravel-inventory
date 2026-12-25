@@ -158,9 +158,11 @@ test('FR-07 receiving a kit is rejected unless explosion on receipt is enabled',
     config(['inventory.kits.explode_on_receipt' => true]);
     $document = $receipt('GR-KIT-ON');
 
-    // 2 kits x 30 = 60 spread over 2 x (2 + 1) component units = 10 each.
+    // 2 kits x 30 = 60, split equally per component line (not per unit): item 1 gets 30 over 4 units, item 3 gets 30 over 2.
     expect(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(4.0)
         ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe(2.0)
+        ->and((float) StockLedger::query()->where('item_id', 1)->sum('amount'))->toBe(30.0)
+        ->and((float) StockLedger::query()->where('item_id', 3)->sum('amount'))->toBe(30.0)
         ->and((float) StockLedger::query()->sum('amount'))->toBe(60.0)
         ->and(StockLedger::query()->where('item_id', 10)->exists())->toBeFalse()
         ->and($document->lines->firstWhere('line_no', 1)->meta['_kit_cost'])->toBe('60.000000');
@@ -190,4 +192,47 @@ test('FR-07 reserving a kit reserves its components and a fulfilment consumes th
     expect(Reservation::query()->findOrFail($first->id)->status)->toBe('consumed')
         ->and(Reservation::query()->findOrFail($second->id)->status)->toBe('consumed')
         ->and($manager->availability(1, 1)->availableQty())->toBe(6.0);
+});
+
+test('FR-07 kit receipt cost follows cost_share weights with the rounding remainder on the last component', function (): void {
+    config(['inventory.kits.explode_on_receipt' => true]);
+    DB::table('inv_items')->insert(['id' => 4, 'sku' => 'STOCK-3', 'name' => 'Third Stock Item', 'item_type' => 'stock', 'item_category_id' => 1, 'base_uom_id' => 1, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+    $manager = app(InventoryManager::class);
+    $receipt = fn(string $key, float $cost) => $manager->post(new DocumentData('purchase_receipt', 1, '2026-08-31', [new LineData(10, 1, 1, 1, unitCost: $cost)], $key));
+    $amount = fn(int $itemId, string $key) => (float) StockLedger::query()->where('item_id', $itemId)
+        ->whereIn('document_line_id', DocumentLine::query()->whereIn('document_id', Document::query()->where('external_id', $key)->select('id'))->select('id'))->sum('amount');
+
+    $manager->defineKit(10, [
+        ['item_id' => 1, 'qty' => 2, 'uom_id' => 1, 'cost_share' => 3],
+        ['item_id' => 3, 'qty' => 1, 'uom_id' => 1, 'cost_share' => 1],
+    ]);
+    $receipt('GR-SHARE', 40);
+    expect($amount(1, 'GR-SHARE'))->toBe(30.0)->and($amount(3, 'GR-SHARE'))->toBe(10.0);
+
+    $manager->defineKit(10, [
+        ['item_id' => 1, 'qty' => 1, 'uom_id' => 1],
+        ['item_id' => 3, 'qty' => 1, 'uom_id' => 1],
+        ['item_id' => 4, 'qty' => 1, 'uom_id' => 1],
+    ]);
+    $receipt('GR-THIRDS', 10);
+    expect($amount(1, 'GR-THIRDS'))->toBe(3.333333)->and($amount(3, 'GR-THIRDS'))->toBe(3.333333)
+        ->and($amount(4, 'GR-THIRDS'))->toBe(3.333334);
+
+    expect(fn() => $manager->defineKit(10, [['item_id' => 1, 'qty' => 1, 'uom_id' => 1, 'cost_share' => 0]]))->toThrow(DomainException::class, 'cost share');
+});
+
+test('FR-07 a kit bill cannot change while its components have open reservations', function (): void {
+    receiveItem(1, 10, 5, 'GR-1');
+    receiveItem(3, 5, 7, 'GR-3');
+    $manager = app(InventoryManager::class);
+    $reservations = $manager->reserveKit(10, 1, 1, 'App\\Models\\SalesOrder', 'SO-BILL');
+
+    expect(fn() => $manager->defineKit(10, [['item_id' => 1, 'qty' => 3, 'uom_id' => 1]]))->toThrow(DomainException::class, 'open reservations')
+        ->and(DB::table('inv_kit_components')->where('kit_item_id', 10)->count())->toBe(2);
+
+    foreach ($reservations as $reservation) {
+        $manager->release($reservation->id);
+    }
+    $manager->defineKit(10, [['item_id' => 1, 'qty' => 3, 'uom_id' => 1]]);
+    expect(DB::table('inv_kit_components')->where('kit_item_id', 10)->count())->toBe(1);
 });

@@ -212,8 +212,14 @@ additionalJournalLines: [
   (`inventory.costing.weighted_average.basis`: `period` = opening balance before
   the period plus receipts in the period up to the document date, period = the
   organization's `inv_inventory_calendars` row else the calendar month; `batch` =
-  average of the open cost layers consumed). Average methods never issue into
-  negative stock. Unknown methods are rejected.
+  average of the open cost layers consumed; reversals and reversed documents are
+  not period receipts). Average methods never issue into negative stock. Unknown
+  methods are rejected. One cost pool uses one method: location (rack) overrides
+  require `inventory.costing.scope = rack` and are otherwise rejected at creation,
+  at posting and by `inventory:validate-config`.
+- **Reversal of average-costed documents** is accepted only while the document is
+  still the last movement in its cost pool; after a later movement post a
+  correcting adjustment instead.
 - **Locks and freezes:** `Inventory::lock($itemId, 'warehouse'|'rack', $scopeId, $qty)`
   keeps that quantity out of outbound movements (and out of `availability()`);
   `Inventory::freeze(?$itemId, $scopeType, $scopeId)` blocks every movement at the
@@ -246,8 +252,10 @@ additionalJournalLines: [
   every component (`reserve()` rejects a kit); to fulfil, pass one
   `ReservationConsumptionData` per component reservation with the kit's `lineNo`.
   Receiving a kit is rejected unless `inventory.kits.explode_on_receipt` is `true`,
-  which receives the components and splits the kit cost evenly per component base
-  unit. Kit lines are not supported by `transfer()` or stock counts; components
+  which receives the components and splits the kit cost by each component's
+  `cost_share` (default equal per component line; half-up rounding, remainder on
+  the last component). A kit bill cannot be changed while its components have open
+  reservations. Kit lines are not supported by `transfer()` or stock counts; components
   that require batch/serial numbers cannot be issued through a kit.
 - **Transfers and destination references:** the transfer destination is a warehouse
   only (`TransferData::$targetWarehouseId`); there is no polymorphic destination

@@ -91,7 +91,7 @@ it('resolves costing by item and location with item+location, item, location, it
         'policy_type' => 'costing', 'item_id' => $itemId, 'location_id' => $locationId, 'value' => ['method' => $method],
     ]);
 
-    config(['inventory.costing.default_method' => 'fifo']);
+    config(['inventory.costing.scope' => 'rack', 'inventory.costing.default_method' => 'fifo']);
     expect($resolver->resolve($item, 10))->toBe('fifo');
     $item->forceFill(['costing_method' => 'moving_average'])->save();
     expect($resolver->resolve($item, 10))->toBe('moving_average');

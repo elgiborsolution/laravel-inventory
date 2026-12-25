@@ -47,6 +47,21 @@ final class StockLockService
         }, 3);
     }
 
+    /**
+     * Take the shared warehouse locks of a multi-warehouse movement up front in ascending id order, so it
+     * cannot deadlock with a freeze/lock (exclusive) on another of its warehouses. Callers retry on deadlock.
+     *
+     * @param list<int> $warehouseIds
+     */
+    public function lockWarehouses(array $warehouseIds): void
+    {
+        $ids = array_values(array_unique(array_map('intval', $warehouseIds)));
+        sort($ids);
+        if ($ids !== []) {
+            Organization::query()->whereIn('id', $ids)->orderBy('id')->sharedLock()->get();
+        }
+    }
+
     /** Called by posting for each stock movement, inside the posting transaction. */
     public function assertMovementAllowed(DocumentLine $line, string $direction, string $documentType, float $baseQty): void
     {

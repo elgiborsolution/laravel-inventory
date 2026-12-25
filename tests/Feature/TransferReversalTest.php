@@ -137,7 +137,7 @@ it('rejects invalid warehouses quantities tracking and UOM', function (string $c
         ->and(Document::count())->toBe(1);
 })->with(['same warehouse', 'negative', 'precision', 'uom', 'tracking']);
 
-it('reverses rack-scoped average-cost and batch-tracked documents by restoring their exact effects', function (string $method): void {
+it('reverses rack-scoped average-cost and batch-tracked documents exactly and rejects average reversals after a later movement', function (string $method): void {
     config(['inventory.costing.scope' => 'rack', 'inventory.costing.default_method' => $method]);
     DB::table('inv_storage_locations')->insert([
         'id' => 10, 'organization_id' => 1, 'type' => 'rack', 'code' => 'R-10', 'name' => 'R10', 'created_at' => now(), 'updated_at' => now(),
@@ -162,9 +162,17 @@ it('reverses rack-scoped average-cost and batch-tracked documents by restoring t
         ->and($balance())->toBe(['item_id' => 1, 'qty' => $before['qty'] + 4, 'value' => 1000.0])
         ->and(DB::table('inv_stock_ledgers')->where('document_line_id', $reversal->lines()->value('id'))->value('storage_location_id'))->toBe(10);
 
-    // Receipt 2 is still untouched (issue consumed receipt 1 layers), so it can be reversed at its own value.
-    app(InventoryManager::class)->reverse(new ReversalRequest($second->id, 'Duplicate receipt'));
-    expect($balance())->toBe(['item_id' => 1, 'qty' => 10.0, 'value' => 400.0])
-        ->and($issue->fresh()->status->value)->toBe('reversed')
-        ->and($second->fresh()->status->value)->toBe('reversed');
+    // An issue sits between receipt 2 and its reversal. FIFO restores receipt 2's untouched layer exactly;
+    // average methods re-averaged the pool, so the reversal is rejected (correct with an adjustment instead).
+    $reverseSecond = fn() => app(InventoryManager::class)->reverse(new ReversalRequest($second->id, 'Duplicate receipt'));
+    if ($method === 'fifo') {
+        $reverseSecond();
+        expect($balance())->toBe(['item_id' => 1, 'qty' => 10.0, 'value' => 400.0])
+            ->and($second->fresh()->status->value)->toBe('reversed');
+    } else {
+        expect($reverseSecond)->toThrow(DomainException::class, 'has moved since')
+            ->and($balance())->toBe(['item_id' => 1, 'qty' => 20.0, 'value' => 1000.0])
+            ->and($second->fresh()->status->value)->toBe('posted');
+    }
+    expect($issue->fresh()->status->value)->toBe('reversed');
 })->with(['moving_average', 'weighted_average', 'fifo']);

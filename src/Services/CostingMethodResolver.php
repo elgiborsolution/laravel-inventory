@@ -29,6 +29,9 @@ final class CostingMethodResolver
             default => 3, // an override with neither key is not a scope; ignore it
         };
         $override = $overrides->filter(fn(PolicyOverride $override): bool => $rank($override) < 3)->sortBy($rank)->first();
+        if ($override?->location_id !== null) {
+            self::assertLocationOverridesAllowed();
+        }
 
         $value = $override?->value;
         $method = $override === null
@@ -39,5 +42,34 @@ final class CostingMethodResolver
         }
 
         return $method;
+    }
+
+    /**
+     * The method is resolved per cost pool: a location (rack) override is only valid when every rack is
+     * its own pool. Under warehouse scope it would mix methods inside one pool and corrupt its value.
+     */
+    public static function assertLocationOverridesAllowed(): void
+    {
+        if (config('inventory.costing.scope', 'warehouse') !== 'rack') {
+            throw new \DomainException('Location costing overrides require inventory.costing.scope = rack; the costing method is resolved per cost pool.');
+        }
+    }
+
+    /** @return list<string> configuration errors in stored costing overrides */
+    public function overrideErrors(): array
+    {
+        // Config-only check before migrations have run.
+        $exists = \Illuminate\Support\Facades\Schema::hasTable((new PolicyOverride())->getTable())
+            && PolicyOverride::query()->where('policy_type', 'costing')->whereNotNull('location_id')->exists();
+        if (! $exists) {
+            return [];
+        }
+        try {
+            self::assertLocationOverridesAllowed();
+        } catch (\DomainException $exception) {
+            return [$exception->getMessage()];
+        }
+
+        return [];
     }
 }

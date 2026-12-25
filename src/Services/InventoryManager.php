@@ -58,7 +58,7 @@ final class InventoryManager
         return app(KitService::class)->reserve($kitItemId, $kitQty, $warehouseId, $sourceType, $sourceId);
     }
 
-    /** @param list<array{item_id: int, qty: float|int|string, uom_id: int}> $components */
+    /** @param list<array{item_id: int, qty: float|int|string, uom_id: int, cost_share?: float|int|string|null}> $components */
     public function defineKit(int $kitItemId, array $components): void
     {
         app(KitService::class)->define($kitItemId, $components);

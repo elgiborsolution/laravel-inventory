@@ -28,7 +28,9 @@ in the checklist (see "Decisions"); `composer release:preflight` is clear.
   `Inventory::defineKit()`, `kitAvailability()`, `reserveKit()`; kit issues expand
   into component movements in the same transaction (each component's own costing,
   kit cost = sum, no kit ledger/Stock Card rows) and reverse by component; kit
-  receipts are rejected unless `inventory.kits.explode_on_receipt` is enabled.
+  receipts are rejected unless `inventory.kits.explode_on_receipt` is enabled
+  (cost split by `cost_share`, default equal per component line). A kit bill
+  cannot change while component reservations are open.
   Requires `ext-bcmath`.
 - Tests: full suite on MySQL 8.4 and PostgreSQL 16 in CI, real
   `elgibor-solution/laravel-accounting` and `e-solution/laravel-approval-flow`
@@ -41,7 +43,14 @@ in the checklist (see "Decisions"); `composer release:preflight` is clear.
 - Certificates could reference anything; they now require an existing Batch or Serial.
 - Organization/storage nodes are validated against enabled levels and parent order.
 - MySQL rollback of the unique reversal index migration failed (error 1553).
-- Reversal now also supports rack scope, average costing and batch/serial lines.
+- Reversal now also supports rack scope, average costing and batch/serial lines;
+  an average-costed document is reversible only while it is the last movement in
+  its cost pool (otherwise rejected; correct with an adjustment).
+- Location (rack) costing overrides under warehouse costing scope mixed methods in
+  one pool; they now require `costing.scope = rack` and are rejected otherwise.
+- Weighted Average period basis counted reversals and reversed receipts as receipts.
+- Multi-warehouse postings, transfers and reversals take warehouse locks in id order
+  so they cannot deadlock with a freeze or lock.
 
 ### Changed
 - Unknown costing methods are rejected instead of falling back to FIFO.

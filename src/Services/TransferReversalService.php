@@ -55,6 +55,7 @@ final class TransferReversalService
 
         return DB::transaction(function () use ($data, $hash): Document {
             $this->lockItems(array_map(fn(LineData $line): int => $line->itemId, $data->lines));
+            app(StockLockService::class)->lockWarehouses([...array_map(fn(LineData $line): int => $line->warehouseId, $data->lines), $data->targetWarehouseId]);
             $existing = Document::query()->where('organization_id', $data->organizationId)
                 ->where('source_type', $data->sourceType)->where('external_id', $data->externalId)
                 ->lockForUpdate()->first();
@@ -123,6 +124,7 @@ final class TransferReversalService
         return DB::transaction(function () use ($request, $key, $hash, $itemIds): Document {
             $this->lockItems($itemIds);
             $original = Document::query()->lockForUpdate()->findOrFail($request->documentId);
+            app(StockLockService::class)->lockWarehouses($original->lines()->pluck('warehouse_id')->all());
             $existing = Document::query()->where('reversal_of_id', $original->id)->lockForUpdate()->first();
             if ($existing !== null) {
                 return $this->retry($existing, $hash);
@@ -153,6 +155,7 @@ final class TransferReversalService
             if ($entries->isEmpty()) {
                 throw new \DomainException('Document has no stock effects to reverse.');
             }
+            $this->assertAveragePoolsUntouched($entries);
             // Validate every original layer before writing any inverse movement.
             foreach ($entries->groupBy('cost_layer_id') as $layerId => $effects) {
                 $layer = CostLayer::query()->lockForUpdate()->findOrFail($layerId);
@@ -209,6 +212,34 @@ final class TransferReversalService
 
             return $this->finish($document);
         }, 3);
+    }
+
+    /**
+     * Average methods value every movement at the pool average, so re-posting an original amount after a
+     * later movement re-averaged the pool would misstate it (e.g. quantity 0 with a negative value).
+     * Such documents must be corrected by a new adjustment instead; FIFO/FEFO layers restore exactly.
+     *
+     * @param \Illuminate\Support\Collection<int, StockLedger> $entries
+     */
+    private function assertAveragePoolsUntouched(\Illuminate\Support\Collection $entries): void
+    {
+        $rack = config('inventory.costing.scope') === 'rack';
+        foreach ($entries->groupBy(fn(StockLedger $entry): string => $entry->item_id . ':' . ($rack ? $entry->storage_location_id : $entry->warehouse_id)) as $pool) {
+            $first = $pool->first();
+            $method = app(CostingMethodResolver::class)->resolve(
+                Item::query()->findOrFail($first->item_id),
+                $rack ? (int) $first->storage_location_id : null,
+            );
+            if (! in_array($method, ['moving_average', 'weighted_average'], true)) {
+                continue;
+            }
+            $later = StockLedger::query()->where('item_id', $first->item_id)->where('id', '>', $pool->max('id'))
+                ->when($rack, fn($query) => $query->where('storage_location_id', $first->storage_location_id), fn($query) => $query->where('warehouse_id', $first->warehouse_id))
+                ->exists();
+            if ($later) {
+                throw new \DomainException('Average-costed stock has moved since this document; post a correcting adjustment instead of a reversal.');
+            }
+        }
     }
 
     private function guard(bool $transfer): void

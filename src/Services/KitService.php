@@ -21,7 +21,8 @@ final class KitService
     /**
      * Replace a kit's component bill.
      *
-     * @param list<array{item_id: int, qty: float|int|string, uom_id: int}> $components qty is per one kit base unit
+     * @param list<array{item_id: int, qty: float|int|string, uom_id: int, cost_share?: float|int|string|null}> $components
+     *        qty is per one kit base unit; cost_share weights the kit receipt cost (default equal per component)
      */
     public function define(int $kitItemId, array $components): void
     {
@@ -32,6 +33,12 @@ final class KitService
             }
             if ($components === []) {
                 throw new \DomainException('A kit needs at least one component.');
+            }
+            $current = KitComponent::query()->where('kit_item_id', $kitItemId)->pluck('component_item_id');
+            if ($current->isNotEmpty() && Reservation::query()->whereIn('item_id', $current)->where('status', 'active')
+                ->whereRaw('reserved_qty - consumed_qty - released_qty > 0')->exists()) {
+                // shortcut: reservations are not linked to the kit, so any open component reservation blocks; link them if this is too strict.
+                throw new \DomainException("Kit {$kitItemId} has open reservations on its components; release or consume them before changing the bill.");
             }
             $rows = [];
             foreach ($components as $component) {
@@ -54,7 +61,11 @@ final class KitService
                     throw new \DomainException('Kit component quantity per kit must be greater than zero.');
                 }
                 $item->baseUnitsPer((int) $component['uom_id']);
-                $rows[$componentId] = ['kit_item_id' => $kitItemId, 'component_item_id' => $componentId, 'qty' => $qty, 'uom_id' => (int) $component['uom_id']];
+                $share = isset($component['cost_share']) ? self::decimal($component['cost_share']) : null;
+                if ($share !== null && bccomp($share, '0', 6) <= 0) {
+                    throw new \DomainException('Kit component cost share must be greater than zero.');
+                }
+                $rows[$componentId] = ['kit_item_id' => $kitItemId, 'component_item_id' => $componentId, 'qty' => $qty, 'uom_id' => (int) $component['uom_id'], 'cost_share' => $share];
             }
             KitComponent::query()->where('kit_item_id', $kitItemId)->delete();
             foreach ($rows as $row) {
@@ -71,7 +82,7 @@ final class KitService
     /**
      * Components ordered by item id (the lock order), with the component base quantity per one kit base unit.
      *
-     * @return list<array{item: Item, per_kit: string}>
+     * @return list<array{item: Item, per_kit: string, cost_share: string}>
      */
     public function components(int $kitItemId): array
     {
@@ -84,6 +95,7 @@ final class KitService
             $components[] = [
                 'item' => $item,
                 'per_kit' => bcmul((string) $row->qty, self::decimal($item->baseUnitsPer((int) $row->uom_id)), 6),
+                'cost_share' => $row->cost_share === null ? '1' : self::decimal($row->cost_share),
             ];
         }
         if ($components === []) {
@@ -171,6 +183,37 @@ final class KitService
 
             return $reservations;
         }, 3);
+    }
+
+    /**
+     * Split $total by the components' cost shares (rounded half-up to 6 dp, remainder on the last share,
+     * so the shares sum exactly to $total).
+     *
+     * @param list<array{cost_share: string}> $components
+     * @return list<string>
+     */
+    public static function splitCost(string $total, array $components): array
+    {
+        $weights = array_column($components, 'cost_share');
+        $sum = array_reduce($weights, fn(string $carry, string $weight): string => bcadd($carry, $weight, 6), '0');
+        $shares = [];
+        $allocated = '0';
+        foreach ($weights as $index => $weight) {
+            $share = $index === count($weights) - 1
+                ? bcsub($total, $allocated, 6)
+                : self::roundHalfUp(bcdiv(bcmul($total, $weight, 12), $sum, 12));
+            $allocated = bcadd($allocated, $share, 6);
+            $shares[] = $share;
+        }
+
+        return $shares;
+    }
+
+    public static function roundHalfUp(string $value, int $scale = 6): string
+    {
+        $half = '0.' . str_repeat('0', $scale) . '5';
+
+        return bcadd($value, str_starts_with($value, '-') ? '-' . $half : $half, $scale);
     }
 
     public static function decimal(float|int|string $value): string

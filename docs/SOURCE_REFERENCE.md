@@ -30,6 +30,8 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `costingScope(int $warehouseId, ?int $locationId [optional]): array`
 - [ESolution\Inventory\Services\CostingMethodResolver](../src/Services/CostingMethodResolver.php)
   - `resolve(ESolution\Inventory\Models\Item $item, ?int $locationId [optional]): string`
+  - `assertLocationOverridesAllowed(): void`
+  - `overrideErrors(): array`
 - [ESolution\Inventory\Services\InMemoryDocumentTypeRegistry](../src/Services/InMemoryDocumentTypeRegistry.php)
   - `register(string $type, ESolution\Inventory\Support\DocumentTypeDefinition $definition): void`
   - `get(string $type): ESolution\Inventory\Support\DocumentTypeDefinition`
@@ -63,6 +65,8 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `availability(int $kitItemId, int $warehouseId): int`
   - `componentQty(string $perKit, float $kitBaseQty): float`
   - `reserve(int $kitItemId, float $kitQty, int $warehouseId, string $sourceType, string $sourceId): array`
+  - `splitCost(string $total, array $components): array`
+  - `roundHalfUp(string $value, int $scale [optional]): string`
   - `decimal(string|int|float $value): string`
 - [ESolution\Inventory\Services\MovementPolicyManager](../src/Services/MovementPolicyManager.php)
   - `register(string $inventoryModel, string $policyClass): void`
@@ -94,6 +98,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `lock(int $itemId, string $scopeType, int $scopeId, float $qty, ?string $reason [optional], ?DateTimeInterface $expiresAt [optional]): ESolution\Inventory\Models\StockLock`
   - `freeze(?int $itemId, string $scopeType, int $scopeId, ?string $reason [optional], ?DateTimeInterface $expiresAt [optional]): ESolution\Inventory\Models\StockLock`
   - `unlock(int $lockId): ESolution\Inventory\Models\StockLock`
+  - `lockWarehouses(array $warehouseIds): void`
   - `assertMovementAllowed(ESolution\Inventory\Models\DocumentLine $line, string $direction, string $documentType, float $baseQty): void`
 - [ESolution\Inventory\Services\TrackingPolicy](../src/Services/TrackingPolicy.php)
   - `validateLine(ESolution\Inventory\Models\Item $item, ?ESolution\Inventory\Models\Batch $batch, string $direction, ESolution\Inventory\DTO\LineData $line, Carbon\CarbonInterface $trxDate): void`

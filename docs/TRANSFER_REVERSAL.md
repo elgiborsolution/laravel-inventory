@@ -35,7 +35,11 @@ $reversal = Inventory::reverse(new ReversalRequest(
 - Reversal: any costing method (FIFO/FEFO, Moving Average, Weighted Average), any
   costing scope (warehouse or rack), any UOM, and batch/serial-tracked lines. The
   reversal mirrors each original line (location, batch, serial) and restores the
-  exact original cost layers and ledger amounts.
+  exact original cost layers and ledger amounts. For Moving/Weighted Average the
+  pool is re-averaged by every movement, so a reversal is only accepted while the
+  document is still the last movement in its cost pool; otherwise it is rejected
+  and the correction must be posted as a new adjustment (re-posting the original
+  amount could leave an emptied pool with value).
 - Accounting and Approval bridges disabled (for both transfer and reversal). Host authorization and approval stay
   with the application. Unsupported bridges, movement policies, costing methods,
   tracking, locations and cost overrides are rejected before committing effects.

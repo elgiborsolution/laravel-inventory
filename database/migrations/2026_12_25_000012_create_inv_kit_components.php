@@ -14,6 +14,8 @@ return new class extends Migration {
             $table->foreignId('component_item_id')->constrained('inv_items');
             $table->decimal('qty', 24, 6);
             $table->foreignId('uom_id')->constrained('inv_uoms');
+            // Relative weight of the kit receipt cost (explode_on_receipt); NULL = 1, i.e. equal per component.
+            $table->decimal('cost_share', 24, 6)->nullable();
             $table->timestamps();
             $table->unique(['kit_item_id', 'component_item_id'], 'inv_kit_component_unique');
             $table->index('component_item_id', 'inv_kit_component_item_idx');

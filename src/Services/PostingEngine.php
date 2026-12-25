@@ -223,6 +223,7 @@ final class PostingEngine
         // Serialize stock mutations with transfers/reversals, including empty scopes.
         Item::query()->whereIn('id', $document->lines()->select('item_id'))
             ->orderBy('id')->lockForUpdate()->get();
+        $this->locks->lockWarehouses(DocumentLine::query()->where('document_id', $document->getKey())->pluck('warehouse_id')->all());
         $hasOwnershipNeutralReceipt = false;
         $hasOwnedReceipt = false;
         foreach (DocumentLine::query()->where('document_id', $document->getKey())->orderBy('line_no')->get() as $line) {
@@ -539,22 +540,21 @@ final class PostingEngine
             $kitQty = $kit->toBaseQty((float) $parent->qty, (int) $parent->uom_id);
             $kitBonus = $kit->toBaseQty((float) $parent->qty_bonus, (int) $parent->uom_id);
             $components = $this->kits->components((int) $kit->getKey());
-            $unitCost = null;
-            if ($direction === 'in') {
-                // shortcut: receipt cost is split evenly per component base unit; add per-component cost shares if hosts need them.
-                $unitsPerKit = array_reduce($components, fn(string $sum, array $component): string => bcadd($sum, $component['per_kit'], 6), '0');
-                $unitCost = (float) bcdiv(
-                    bcmul(KitService::decimal((float) $parent->qty), KitService::decimal((float) $parent->unit_cost), 6),
-                    bcmul(KitService::decimal($kitQty), $unitsPerKit, 6),
-                    6,
-                );
-            }
-            foreach ($components as $component) {
+            // Receipt cost (paid quantity only) is split by cost share, default equal per component line.
+            $shares = $direction === 'in'
+                ? KitService::splitCost(bcmul(KitService::decimal((float) $parent->qty), KitService::decimal((float) $parent->unit_cost), 6), $components)
+                : [];
+            foreach ($components as $index => $component) {
+                $paidQty = $this->kits->componentQty($component['per_kit'], $kitQty);
+                // shortcut: the ledger stores qty x unit cost at 6 dp, so a share not divisible by qty may drift by < qty x 0.0000005.
+                $unitCost = $direction === 'in' && $paidQty > 0
+                    ? (float) KitService::roundHalfUp(bcdiv($shares[$index], KitService::decimal($paidQty), 12))
+                    : null;
                 $line = $this->createAndValidateLine($document, new LineData(
                     (int) $component['item']->getKey(),
                     (int) $component['item']->base_uom_id,
                     (int) $parent->warehouse_id,
-                    $this->kits->componentQty($component['per_kit'], $kitQty),
+                    $paidQty,
                     $parent->storage_location_id === null ? null : (int) $parent->storage_location_id,
                     $this->kits->componentQty($component['per_kit'], $kitBonus),
                     $unitCost,
@@ -604,7 +604,8 @@ final class PostingEngine
 
     /**
      * Weighted Average unit cost per `inventory.costing.weighted_average.basis`:
-     * `period` = (opening balance before the period + receipts in the period up to the document date)
+     * `period` = (opening balance before the period + receipts in the period up to the document date, excluding
+     * reversals and reversed documents)
      * over the same quantities, period = the organization's inventory calendar row, else the calendar month;
      * `batch` = weighted average of the open cost layers being consumed.
      *
@@ -630,8 +631,11 @@ final class PostingEngine
                 Document::query()->select('id')->whereKeyNot($line->document_id)->where($dates),
             ));
         [$openQty, $openValue] = StockLedger::signedTotals($scoped(fn($query) => $query->whereDate('trx_date', '<', (string) $periodStart)));
+        // Period receipts are genuine inbound documents: a reversal and the document it reversed cancel out.
+        // Transfer-ins count at their carried cost.
         [$inQty, $inValue] = StockLedger::signedTotals($scoped(fn($query) => $query->whereDate('trx_date', '>=', (string) $periodStart)
-            ->whereDate('trx_date', '<=', $trxDate))->where('direction', 'in'));
+            ->whereDate('trx_date', '<=', $trxDate)->where('document_type', '!=', 'reversal')
+            ->where('status', '!=', DocumentStatus::REVERSED->value))->where('direction', 'in'));
         $poolQty = $openQty + $inQty;
 
         return $poolQty > 0 ? ($openValue + $inValue) / $poolQty : null;
