@@ -94,8 +94,12 @@ final class Decimal
             if (! is_finite($value)) {
                 throw new \DomainException('Quantities and amounts must be finite numbers.');
             }
-            // Ten decimals absorb binary noise (0.1 + 0.2) before rounding to the ledger scale.
-            $value = sprintf('%.10F', $value);
+            // Shortest digits that round-trip (123456789.123457, not ...1234569998), then 10 decimals so
+            // binary noise such as 0.1 + 0.2 = 0.30000000000000004 drops out.
+            for ($precision = 15; $precision < 17 && sprintf("%.{$precision}G", $value) != $value; $precision++);
+            $digits = sprintf("%.{$precision}G", $value);
+
+            return self::round(str_contains($digits, 'E') ? sprintf('%.10F', $value) : $digits, 10);
         }
         if (! is_string($value) || preg_match('/^\s*([+-]?)(\d+(?:\.\d*)?|\.\d+)\s*$/', $value, $match) !== 1) {
             throw new \DomainException('Quantities and amounts must be plain decimal numbers.');

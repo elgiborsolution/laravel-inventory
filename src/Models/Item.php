@@ -35,7 +35,7 @@ class Item extends Model
 
     /**
      * Base units per one unit of $uomId (BOX of 12 => "12.000000"), from inv_uom_conversions; a decimal string
-     * (float before 3.2), inverse factors at the intermediate scale.
+     * (float before 4.0), inverse factors at the intermediate scale.
      * shortcut: direct or inverse conversion rows only, no multi-hop paths; add graph search if hosts need chains.
      */
     public function baseUnitsPer(int $uomId): string

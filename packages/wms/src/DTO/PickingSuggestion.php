@@ -7,6 +7,7 @@ final class PickingSuggestion
     public function __construct(
         public readonly int $locationId,
         public readonly ?int $batchId,
-        public readonly float $qty,
+        /** 6-decimal string (float before 4.0). */
+        public readonly string $qty,
     ) {}
 }

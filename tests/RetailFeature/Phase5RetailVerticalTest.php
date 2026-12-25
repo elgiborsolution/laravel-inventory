@@ -15,6 +15,7 @@ use ESolution\Inventory\Models\PolicyOverride;
 use ESolution\Inventory\Models\Reservation;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\Inventory\Tests\Fakes\SpyAccountingBridge;
 use ESolution\InventoryRetail\Models\ConsignmentSettlement;
 use ESolution\InventoryRetail\Models\ProductFamily;
@@ -99,9 +100,9 @@ test('AC5-03 and AC5-04 consignment receipt records physical stock without owned
     expect($document->status)->toBe(DocumentStatus::POSTED)
         ->and(StockLedger::query()->where('direction', 'in')->count())->toBe(1)
         ->and((float) DB::table('inv_stock_cards')->where('item_id', 1)->value('running_qty'))->toBe(5.0)
-        ->and($position->physicalQty)->toBe(5.0)
-        ->and($position->referenceValue)->toBe(40.0)
-        ->and($position->ownedValue)->toBe(0.0)
+        ->and(Decimal::of($position->physicalQty))->toBe('5.000000')
+        ->and(Decimal::of($position->referenceValue))->toBe('40.000000')
+        ->and(Decimal::of($position->ownedValue))->toBe('0.000000')
         ->and($accounting->posts)->toBe(0);
 });
 
@@ -240,4 +241,15 @@ test('Retail operates with both optional bridges disabled and has no sibling dep
             expect($dependency)->not->toStartWith('elgibor-solution/laravel-inventory-');
         }
     }
+});
+
+test('consignment reference value is exact for a large IDR reference cost', function (): void {
+    app(ConsignmentTermsService::class)->configure(1, 'App\\Models\\Supplier', 'SUP-1', referenceUnitCost: '123456789.123457');
+    retailPost(1, 'purchase_receipt', 3, 'DEC-CONSIGNMENT-GR');
+
+    // float: reference cost persisted as 123456789.12346, value 370370367.37038
+    $position = app(ConsignmentInventoryService::class)->position(1, 1);
+    expect($position->physicalQty)->toBe('3.000000')
+        ->and($position->referenceValue)->toBe('370370367.370371')
+        ->and($position->ownedValue)->toBe('0.000000');
 });

@@ -126,7 +126,7 @@ balanced tax-inclusive journals must still be verified in the host environment.
 
 Bridge memvalidasi mapping di dalam transaksi dan memposting jurnal setelah commit; controller memanggil
 `Inventory::post()` dan tidak perlu membuat jurnal kedua. AccountingPostingData
-membawa totalCost:string (desimal 6 digit sejak 3.2; sebelumnya float), direction:string, additionalJournalLines:array=[],
+membawa totalCost:string (desimal 6 digit sejak 4.0; sebelumnya float), direction:string, additionalJournalLines:array=[],
 serviceCode:?string=null, tenantIdentity:mixed=null. Nilai biaya dihitung Core,
 bukan dipercaya dari request pengguna.
 

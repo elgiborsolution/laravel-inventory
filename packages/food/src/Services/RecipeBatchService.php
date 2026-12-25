@@ -7,6 +7,7 @@ use ESolution\Inventory\DTO\LineData;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryFood\DTO\RecipeBatchData;
 use ESolution\InventoryFood\Models\Recipe;
 use ESolution\InventoryFood\Models\RecipeBatch;
@@ -63,20 +64,25 @@ final class RecipeBatchService
     }
 
     /**
-     * @param array<int, float> $actualComponentQtyByItem
+     * @param array<int, int|float|string> $actualComponentQtyByItem
      * @param array<int, int>   $componentLocationByItem
      * @param array<int, int>   $componentBatchByItem
      */
     public function complete(
         int $recipeBatchId,
-        float $actualOutputQty,
+        int|float|string $actualOutputQty,
         array $actualComponentQtyByItem = [],
         array $componentLocationByItem = [],
         array $componentBatchByItem = [],
         ?int $outputLocationId = null,
         ?string $trxDate = null,
     ): RecipeBatch {
-        if ($actualOutputQty <= 0) {
+        try {
+            $actualOutputQty = Decimal::of($actualOutputQty);
+        } catch (\DomainException) {
+            throw new \InvalidArgumentException('Actual Recipe output must be positive.');
+        }
+        if (Decimal::cmp($actualOutputQty, 0) <= 0) {
             throw new \InvalidArgumentException('Actual Recipe output must be positive.');
         }
 
@@ -118,14 +124,14 @@ final class RecipeBatchService
             $lines = [];
             foreach ($components as $component) {
                 $itemId = (int) $component->item_id;
-                $expected = (float) $component->qty * ((float) $batch->planned_qty / (float) $version->output_qty);
+                $expected = Decimal::div(Decimal::mul($component->qty, $batch->planned_qty, Decimal::INTERMEDIATE_SCALE), $version->output_qty);
                 $actual = array_key_exists($itemId, $actualComponentQtyByItem)
-                    ? (float) $actualComponentQtyByItem[$itemId]
+                    ? self::componentQty($actualComponentQtyByItem[$itemId])
                     : $expected;
-                if ($actual < 0) {
+                if (Decimal::cmp($actual, 0) < 0) {
                     throw new \DomainException('Actual Recipe component quantity cannot be negative.');
                 }
-                if ($actual > 0) {
+                if (Decimal::cmp($actual, 0) > 0) {
                     $lines[] = new LineData(
                         $itemId,
                         (int) $component->uom_id,
@@ -159,10 +165,11 @@ final class RecipeBatchService
                 lines: $lines,
                 meta: $context,
             ));
-            $actualCost = (float) StockLedger::query()
+            $actualCost = Decimal::of(StockLedger::query()
                 ->whereIn('document_line_id', $consumption->lines->pluck('id'))
-                ->sum('amount');
-            $unitCost = $actualCost / $actualOutputQty;
+                ->sum('amount'));
+            // shortcut: the receipt stores qty x this 6-decimal unit cost, so it may differ from $actualCost by < qty x 0.0000005.
+            $unitCost = Decimal::div($actualCost, $actualOutputQty);
             $recipe = Recipe::query()->findOrFail($version->recipe_id);
             $outputItem = Item::query()->findOrFail($recipe->output_item_id);
             $receipt = $this->inventory->post(new DocumentData(
@@ -203,7 +210,7 @@ final class RecipeBatchService
         $same = (int) $batch->recipe_version_id === $data->recipeVersionId
             && (int) $batch->organization_id === $data->organizationId
             && (int) $batch->warehouse_id === $data->warehouseId
-            && (float) $batch->planned_qty === $data->plannedQty
+            && Decimal::cmp($batch->planned_qty, $data->plannedQty) === 0
             && $batch->mode === $data->mode
             && $batch->source_document_id === $data->sourceDocumentId
             && $batch->source_line_id === $data->sourceLineId
@@ -213,5 +220,14 @@ final class RecipeBatchService
         }
 
         return $batch->load('recipeVersion.recipe', 'recipeVersion.components');
+    }
+
+    private static function componentQty(int|float|string $qty): string
+    {
+        try {
+            return Decimal::of($qty);
+        } catch (\DomainException) {
+            throw new \DomainException('Actual Recipe component quantity cannot be negative.');
+        }
     }
 }

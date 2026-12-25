@@ -6,7 +6,7 @@ use ESolution\Inventory\Support\Decimal;
 
 final class AccountingPostingData
 {
-    /** 6-decimal string (float before 3.2), passed to laravel-accounting as is. */
+    /** 6-decimal string (float before 4.0), passed to laravel-accounting as is. */
     public readonly string $totalCost;
 
     /** @param list<array<string, mixed>> $additionalJournalLines */

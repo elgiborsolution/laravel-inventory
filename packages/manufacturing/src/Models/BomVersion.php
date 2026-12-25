@@ -13,7 +13,6 @@ class BomVersion extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'output_qty' => 'float',
         'effective_from' => 'date',
         'effective_to' => 'date',
         'activated_at' => 'datetime',

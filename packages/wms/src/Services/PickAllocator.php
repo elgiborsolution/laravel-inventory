@@ -2,6 +2,7 @@
 
 namespace ESolution\InventoryWms\Services;
 
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryWms\DTO\PickingRequest;
 use ESolution\InventoryWms\DTO\PickingSuggestion;
 use Illuminate\Support\Facades\DB;
@@ -53,19 +54,19 @@ final class PickAllocator
         $remaining = $request->qty;
         $suggestions = [];
         foreach ($rows as $row) {
-            if ($remaining <= 0) {
+            if (Decimal::cmp($remaining, 0) <= 0) {
                 break;
             }
-            $quantity = min($remaining, (float) $row->available_qty);
+            $quantity = Decimal::min($remaining, $row->available_qty);
             $suggestions[] = new PickingSuggestion(
                 (int) $row->storage_location_id,
                 $row->batch_id === null ? null : (int) $row->batch_id,
                 $quantity,
             );
-            $remaining -= $quantity;
+            $remaining = Decimal::sub($remaining, $quantity);
         }
 
-        if ($remaining > 0) {
+        if (Decimal::cmp($remaining, 0) > 0) {
             throw new \DomainException('Insufficient pickable stock for the requested quantity.');
         }
 

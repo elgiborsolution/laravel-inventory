@@ -3,6 +3,7 @@
 namespace ESolution\InventoryProject\Services;
 
 use ESolution\Inventory\Models\Reservation;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryProject\DTO\AllocationTotals;
 use ESolution\InventoryProject\Models\ProjectAllocation;
 
@@ -21,23 +22,23 @@ final class ProjectAllocationReport
             ->when($itemId !== null, fn($query) => $query->where('item_id', $itemId))
             ->get();
 
-        $allocated = 0.0;
-        $consumed = 0.0;
-        $released = 0.0;
+        $allocated = Decimal::of(0);
+        $consumed = Decimal::of(0);
+        $released = Decimal::of(0);
         foreach ($allocations as $allocation) {
             $reservation = Reservation::query()
                 ->with('consumptions')
                 ->findOrFail($allocation->reservation_id);
-            $allocated += (float) $reservation->reserved_qty;
-            $consumed += (float) $reservation->consumptions->sum('qty');
-            $released += (float) $reservation->released_qty;
+            $allocated = Decimal::add($allocated, $reservation->reserved_qty);
+            $consumed = Decimal::add($consumed, Decimal::sum($reservation->consumptions->pluck('qty')));
+            $released = Decimal::add($released, $reservation->released_qty ?? 0);
         }
 
         return new AllocationTotals(
             allocatedQty: $allocated,
             consumedQty: $consumed,
             releasedQty: $released,
-            remainingQty: $allocated - $consumed - $released,
+            remainingQty: Decimal::sub(Decimal::sub($allocated, $consumed), $released),
             allocationCount: $allocations->count(),
         );
     }

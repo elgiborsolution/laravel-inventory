@@ -11,8 +11,6 @@ class ReplenishmentRule extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'minimum_qty' => 'float',
-        'target_qty' => 'float',
         'is_active' => 'boolean',
     ];
 }

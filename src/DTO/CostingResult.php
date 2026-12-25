@@ -4,7 +4,7 @@ namespace ESolution\Inventory\DTO;
 
 use ESolution\Inventory\Support\Decimal;
 
-/** Quantity and money are 6-decimal strings (float before 3.2). */
+/** Quantity and money are 6-decimal strings (float before 4.0). */
 final class CostingResult
 {
     public readonly string $quantity;

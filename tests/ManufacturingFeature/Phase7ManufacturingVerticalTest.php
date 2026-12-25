@@ -6,6 +6,7 @@ use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryManufacturing\DTO\BomComponentData;
 use ESolution\InventoryManufacturing\DTO\ProductionOrderData;
 use ESolution\InventoryManufacturing\Models\BomVersion;
@@ -34,7 +35,7 @@ beforeEach(function (): void {
     }
 });
 
-function manufacturingReceipt(int $itemId, float $qty, float $cost, string $externalId): Document
+function manufacturingReceipt(int $itemId, int|float|string $qty, int|float|string $cost, string $externalId): Document
 {
     return app(InventoryManager::class)->post(new DocumentData(
         type: 'purchase_receipt',
@@ -112,8 +113,8 @@ test('AC7-02 and AC7-03 consumption reduces components and receipt uses actual r
         ->and((float) $receiptLedger->qty)->toBe(3.0)
         ->and((float) $receiptLedger->unit_cost)->toBe(10.0)
         ->and((float) $receiptLedger->amount)->toBe(30.0)
-        ->and($completed->actual_component_cost)->toBe(30.0)
-        ->and($completed->output_unit_cost)->toBe(10.0)
+        ->and(Decimal::of($completed->actual_component_cost))->toBe('30.000000')
+        ->and(Decimal::of($completed->output_unit_cost))->toBe('10.000000')
         ->and($retry->id)->toBe($completed->id)
         ->and(Document::query()->where('source_type', ProductionOrder::class)->count())->toBe(2)
         ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('4.000000')
@@ -190,14 +191,14 @@ test('AC7-07 scrap and yield variance records are correct and immutable', functi
     $yield = $completed->variances->firstWhere('type', 'yield');
 
     expect($scrap)->not->toBeNull()
-        ->and($scrap->expected_qty)->toBe(4.0)
-        ->and($scrap->actual_qty)->toBe(5.0)
-        ->and($scrap->difference_qty)->toBe(1.0)
-        ->and($scrap->amount)->toBe(5.0)
+        ->and(Decimal::of($scrap->expected_qty))->toBe('4.000000')
+        ->and(Decimal::of($scrap->actual_qty))->toBe('5.000000')
+        ->and(Decimal::of($scrap->difference_qty))->toBe('1.000000')
+        ->and(Decimal::of($scrap->amount))->toBe('5.000000')
         ->and($yield)->not->toBeNull()
-        ->and($yield->expected_qty)->toBe(2.0)
-        ->and($yield->actual_qty)->toBe(1.5)
-        ->and($yield->difference_qty)->toBe(-0.5)
+        ->and(Decimal::of($yield->expected_qty))->toBe('2.000000')
+        ->and(Decimal::of($yield->actual_qty))->toBe('1.500000')
+        ->and(Decimal::of($yield->difference_qty))->toBe('-0.500000')
         ->and(function () use ($scrap): void {
             $scrap->actual_qty = 99;
             $scrap->save();
@@ -259,4 +260,21 @@ test('BOM validation rejects service Items and direct output recursion', functio
         ->toThrow(DomainException::class, 'Item Type')
         ->and(fn() => $service->createVersion($bom->id, 1, [new BomComponentData(3, 1, 1)]))
         ->toThrow(DomainException::class, 'own output');
+});
+
+test('production cost rolls up a large IDR component cost without losing digits', function (): void {
+    manufacturingReceipt(1, 3, '123456789.123457', 'DEC-COMPONENTS');
+    $version = activatedManufacturingBom('DEC-BOM', 3, componentQty: 1);
+    $order = manufacturingOrder('MO-DEC', $version->id, 3);
+
+    $completed = app(ProductionOrderService::class)->complete($order->id, '3');
+    $receiptLedger = StockLedger::query()
+        ->whereIn('document_line_id', $completed->receiptDocument->lines()->select('id'))
+        ->firstOrFail();
+
+    // float: persisted as 370370367.37038 / 123456789.12346 (PHP casts floats to 14 significant digits)
+    expect(Decimal::of($completed->actual_component_cost))->toBe('370370367.370371')
+        ->and(Decimal::of($completed->output_unit_cost))->toBe('123456789.123457')
+        ->and(Decimal::of($receiptLedger->amount))->toBe('370370367.370371')
+        ->and(Decimal::of($completed->variances->firstWhere('type', 'yield')->amount))->toBe('0.000000');
 });

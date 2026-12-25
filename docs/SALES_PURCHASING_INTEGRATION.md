@@ -401,7 +401,7 @@ gain memerlukan unitCost. Count tracked belum didukung.
 
 Semua method berikut menghasilkan model `Reservation`; contoh hasil merupakan
 proyeksi `id`, `status`, `reserved_qty`, `consumed_qty`, `released_qty`, dan accessor
-`remaining_qty` (string desimal 6 digit sejak 3.2). Kolom accessor tidak dijamin muncul pada
+`remaining_qty` (string desimal 6 digit sejak 4.0). Kolom accessor tidak dijamin muncul pada
 serialisasi model mentah.
 
 ```php

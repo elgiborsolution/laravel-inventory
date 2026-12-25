@@ -4,7 +4,7 @@ namespace ESolution\Inventory\DTO;
 
 use ESolution\Inventory\Support\Decimal;
 
-/** Quantities are 6-decimal strings (float before 3.2). */
+/** Quantities are 6-decimal strings (float before 4.0). */
 final class StockAvailability
 {
     public readonly string $onHandQty;

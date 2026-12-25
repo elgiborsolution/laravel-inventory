@@ -22,7 +22,7 @@ class Reservation extends Model
         return $this->hasMany(ReservationConsumption::class);
     }
 
-    /** 6-decimal string (float before 3.2). */
+    /** 6-decimal string (float before 4.0). */
     public function getRemainingQtyAttribute(): string
     {
         return Decimal::sub(Decimal::sub($this->reserved_qty ?? 0, $this->consumed_qty ?? 0), $this->released_qty ?? 0);

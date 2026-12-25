@@ -106,8 +106,8 @@ Proyeksi lokasi terpilih dan contoh DTO picking pada dua lokasi:
 
 | Operasi | Parameter / contoh | Hasil / efek |
 |---|---|---|
-| `PutAwayManager::suggest` | PutAwayRequest; strategy:?string=null (rule/config) | StorageLocation. Request wajib itemId/warehouseId:int, qty:float >0; fromLocationId=null, zone=null, deterministicKey=''. |
-| `PickingManager::suggest` | PickingRequest(itemId:int, warehouseId:int, qty:float >0), strategy=null (config) | list<PickingSuggestion> berisi locationId:int, batchId:?int, qty:float. |
+| `PutAwayManager::suggest` | PutAwayRequest; strategy:?string=null (rule/config) | StorageLocation. Request wajib itemId/warehouseId:int, qty:int\|float\|string >0; fromLocationId=null, zone=null, deterministicKey=''. |
+| `PickingManager::suggest` | PickingRequest(itemId:int, warehouseId:int, qty:int\|float\|string >0), strategy=null (config) | list<PickingSuggestion> berisi locationId:int, batchId:?int, qty:string (6 desimal). |
 | `LpnService::create` | `$lpn = app(LpnService::class)->create('LPN-001', 1, 10)`; locationId=null | Lpn dengan code, warehouse_id, storage_location_id; tidak menerima stok. |
 | `LpnService::add` | `app(LpnService::class)->add($lpn->id, 1, 5)`; batchId=null | LpnContent qty=5 untuk konten baru; menambah isi container, bukan ledger. |
 | `LpnService::remove` | `app(LpnService::class)->remove($lpn->id, 1, 2)`; batchId=null | LpnContent qty=3; null bila seluruh isi dihapus. |
@@ -120,10 +120,10 @@ adalah listener `TaskOrchestrator::handle(DocumentPosted $event): void`.
 
 | Service pendukung / kontrak | Contoh input | Hasil |
 |---|---|---|
-| `LocationInventory::quantity` | `quantity(10, 1)`; itemId=null untuk semua item | float, misalnya 8; saldo fisik lokasi dari ledger. |
+| `LocationInventory::quantity` | `quantity(10, 1)`; itemId=null untuk semua item | string 6 desimal, misalnya "8.000000"; saldo fisik lokasi dari ledger. |
 | `LocationCandidates::forPutAway` | PutAwayRequest di atas | Collection<LocationProfile> yang memenuhi syarat; bisa kosong. |
-| `occupiedQty` | LocationProfile model | float total qty di lokasi, misalnya 8. |
-| `itemQty` | LocationProfile model, itemId=1 | float qty item di lokasi, misalnya 3. |
+| `occupiedQty` | LocationProfile model | string 6 desimal total qty di lokasi, misalnya "8.000000". |
+| `itemQty` | LocationProfile model, itemId=1 | string 6 desimal qty item di lokasi, misalnya "3.000000". |
 | `PickAllocator::allocate` | PickingRequest di atas, method='fifo' atau 'fefo' | list<PickingSuggestion>; lebih baik panggil manager untuk validasi pilihan strategi. |
 | `PutAwayStrategy::suggest` | PutAwayRequest | StorageLocation, implementasi fixed/dynamic/random/dedicated/nearest/empty_bin. |
 | `PickingStrategy::suggest` | PickingRequest | list<PickingSuggestion>, implementasi FIFO/FEFO. |

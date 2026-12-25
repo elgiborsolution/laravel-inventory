@@ -25,7 +25,7 @@ final class LineData implements \JsonSerializable
     {
         $values = get_object_vars($this);
         foreach (['qty', 'qtyBonus', 'unitCost', 'transactionPrice', 'discountPerUnit'] as $key) {
-            // Idempotency hash only: ints hash as floats, as when these properties were float-typed (pre-3.2 documents).
+            // Idempotency hash only: ints hash as floats, as when these properties were float-typed (pre-4.0 documents).
             if (is_int($values[$key])) {
                 $values[$key] = (float) $values[$key];
             }

@@ -201,10 +201,10 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `handle(ESolution\Inventory\Models\Document $document, string $toStatus): Illuminate\Database\Eloquent\Collection`
 - [ESolution\InventoryFood\Services\RecipeBatchService](../packages/food/src/Services/RecipeBatchService.php)
   - `create(ESolution\InventoryFood\DTO\RecipeBatchData $data): ESolution\InventoryFood\Models\RecipeBatch`
-  - `complete(int $recipeBatchId, float $actualOutputQty, array $actualComponentQtyByItem [optional], array $componentLocationByItem [optional], array $componentBatchByItem [optional], ?int $outputLocationId [optional], ?string $trxDate [optional]): ESolution\InventoryFood\Models\RecipeBatch`
+  - `complete(int $recipeBatchId, string|int|float $actualOutputQty, array $actualComponentQtyByItem [optional], array $componentLocationByItem [optional], array $componentBatchByItem [optional], ?int $outputLocationId [optional], ?string $trxDate [optional]): ESolution\InventoryFood\Models\RecipeBatch`
 - [ESolution\InventoryFood\Services\RecipeService](../packages/food/src/Services/RecipeService.php)
   - `create(string $code, string $name, int $outputItemId): ESolution\InventoryFood\Models\Recipe`
-  - `createVersion(int $recipeId, float $outputQty, array $components, ?string $effectiveFrom [optional], ?string $effectiveTo [optional]): ESolution\InventoryFood\Models\RecipeVersion`
+  - `createVersion(int $recipeId, string|int|float $outputQty, array $components, ?string $effectiveFrom [optional], ?string $effectiveTo [optional]): ESolution\InventoryFood\Models\RecipeVersion`
   - `publish(int $versionId): ESolution\InventoryFood\Models\RecipeVersion`
   - `assertVersionItems(ESolution\InventoryFood\Models\RecipeVersion $version): void`
 
@@ -252,14 +252,14 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 
 - [ESolution\InventoryManufacturing\Services\BomService](../packages/manufacturing/src/Services/BomService.php)
   - `create(string $code, string $name, int $outputItemId): ESolution\InventoryManufacturing\Models\Bom`
-  - `createVersion(int $bomId, float $outputQty, array $components, ?string $effectiveFrom [optional], ?string $effectiveTo [optional]): ESolution\InventoryManufacturing\Models\BomVersion`
+  - `createVersion(int $bomId, string|int|float $outputQty, array $components, ?string $effectiveFrom [optional], ?string $effectiveTo [optional]): ESolution\InventoryManufacturing\Models\BomVersion`
   - `activate(int $versionId): ESolution\InventoryManufacturing\Models\BomVersion`
   - `assertVersionItems(ESolution\InventoryManufacturing\Models\BomVersion $version): void`
 - [ESolution\InventoryManufacturing\Services\ManufacturingAccountingGuard](../packages/manufacturing/src/Services/ManufacturingAccountingGuard.php)
   - `assertDisabled(): void`
 - [ESolution\InventoryManufacturing\Services\ProductionOrderService](../packages/manufacturing/src/Services/ProductionOrderService.php)
   - `create(ESolution\InventoryManufacturing\DTO\ProductionOrderData $data): ESolution\InventoryManufacturing\Models\ProductionOrder`
-  - `complete(int $orderId, float $actualOutputQty, array $actualComponentQtyByItem [optional], array $componentLocationByItem [optional], ?int $outputLocationId [optional], ?string $trxDate [optional]): ESolution\InventoryManufacturing\Models\ProductionOrder`
+  - `complete(int $orderId, string|int|float $actualOutputQty, array $actualComponentQtyByItem [optional], array $componentLocationByItem [optional], ?int $outputLocationId [optional], ?string $trxDate [optional]): ESolution\InventoryManufacturing\Models\ProductionOrder`
 
 ## project
 
@@ -273,9 +273,9 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `totals(string $projectType, string $projectId, ?int $siteId [optional], ?int $itemId [optional]): ESolution\InventoryProject\DTO\AllocationTotals`
 - [ESolution\InventoryProject\Services\ProjectAllocationService](../packages/project/src/Services/ProjectAllocationService.php)
   - `allocate(ESolution\InventoryProject\DTO\AllocationData $data): ESolution\InventoryProject\Models\ProjectAllocation`
-  - `replenish(int $sourceAllocationId, string $allocationNo, float $qty, array $meta [optional]): ESolution\InventoryProject\Models\ProjectAllocation`
-  - `reallocate(string $reallocationNo, int $sourceAllocationId, string $destinationAllocationNo, int $destinationSiteId, int $destinationWarehouseId, float $qty, array $meta [optional]): ESolution\InventoryProject\Models\ProjectReallocation`
-  - `draw(int $allocationId, float $qty, string $externalId, ?string $trxDate [optional], ?int $storageLocationId [optional], ?int $batchId [optional], ?int $serialId [optional]): ESolution\Inventory\Models\Document`
+  - `replenish(int $sourceAllocationId, string $allocationNo, string|int|float $qty, array $meta [optional]): ESolution\InventoryProject\Models\ProjectAllocation`
+  - `reallocate(string $reallocationNo, int $sourceAllocationId, string $destinationAllocationNo, int $destinationSiteId, int $destinationWarehouseId, string|int|float $qty, array $meta [optional]): ESolution\InventoryProject\Models\ProjectReallocation`
+  - `draw(int $allocationId, string|int|float $qty, string $externalId, ?string $trxDate [optional], ?int $storageLocationId [optional], ?int $batchId [optional], ?int $serialId [optional]): ESolution\Inventory\Models\Document`
 
 ## retail
 
@@ -288,7 +288,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [ESolution\InventoryRetail\Services\ConsignmentInventoryService](../packages/retail/src/Services/ConsignmentInventoryService.php)
   - `position(int $itemId, int $warehouseId, ?int $locationId [optional]): ESolution\InventoryRetail\DTO\ConsignmentPosition`
 - [ESolution\InventoryRetail\Services\ConsignmentTermsService](../packages/retail/src/Services/ConsignmentTermsService.php)
-  - `configure(int $itemId, string $supplierPartyType, string $supplierPartyId, ?int $locationId [optional], ?float $referenceUnitCost [optional], ?string $periodicity [optional]): ESolution\InventoryRetail\Models\ConsignmentTerm`
+  - `configure(int $itemId, string $supplierPartyType, string $supplierPartyId, ?int $locationId [optional], string|int|float|null $referenceUnitCost [optional], ?string $periodicity [optional]): ESolution\InventoryRetail\Models\ConsignmentTerm`
   - `resolve(int $itemId, ?int $locationId [optional]): ?ESolution\InventoryRetail\Models\ConsignmentTerm`
 - [ESolution\InventoryRetail\Services\SettlementRecorder](../packages/retail/src/Services/SettlementRecorder.php)
   - `handle(ESolution\Inventory\Events\DocumentPosted $event): void`
@@ -305,14 +305,14 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 
 - [ESolution\InventoryWms\Services\LocationCandidates](../packages/wms/src/Services/LocationCandidates.php)
   - `forPutAway(ESolution\InventoryWms\DTO\PutAwayRequest $request): Illuminate\Database\Eloquent\Collection`
-  - `occupiedQty(ESolution\InventoryWms\Models\LocationProfile $profile): float`
-  - `itemQty(ESolution\InventoryWms\Models\LocationProfile $profile, int $itemId): float`
+  - `occupiedQty(ESolution\InventoryWms\Models\LocationProfile $profile): string`
+  - `itemQty(ESolution\InventoryWms\Models\LocationProfile $profile, int $itemId): string`
 - [ESolution\InventoryWms\Services\LocationInventory](../packages/wms/src/Services/LocationInventory.php)
-  - `quantity(int $locationId, ?int $itemId [optional]): float`
+  - `quantity(int $locationId, ?int $itemId [optional]): string`
 - [ESolution\InventoryWms\Services\LpnService](../packages/wms/src/Services/LpnService.php)
   - `create(string $code, int $warehouseId, ?int $locationId [optional]): ESolution\InventoryWms\Models\Lpn`
-  - `add(int $lpnId, int $itemId, float $qty, ?int $batchId [optional]): ESolution\InventoryWms\Models\LpnContent`
-  - `remove(int $lpnId, int $itemId, float $qty, ?int $batchId [optional]): ?ESolution\InventoryWms\Models\LpnContent`
+  - `add(int $lpnId, int $itemId, string|int|float $qty, ?int $batchId [optional]): ESolution\InventoryWms\Models\LpnContent`
+  - `remove(int $lpnId, int $itemId, string|int|float $qty, ?int $batchId [optional]): ?ESolution\InventoryWms\Models\LpnContent`
   - `relocate(int $lpnId, int $locationId): ESolution\InventoryWms\Models\Lpn`
 - [ESolution\InventoryWms\Services\PickAllocator](../packages/wms/src/Services/PickAllocator.php)
   - `allocate(ESolution\InventoryWms\DTO\PickingRequest $request, string $method): array`

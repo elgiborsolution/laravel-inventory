@@ -13,6 +13,7 @@ use ESolution\Inventory\Models\Reservation;
 use ESolution\Inventory\Models\ReservationConsumption;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryProject\DTO\AllocationData;
 use ESolution\InventoryProject\Models\ProjectAllocation;
 use ESolution\InventoryProject\Models\ProjectReallocation;
@@ -56,7 +57,7 @@ beforeEach(function (): void {
     projectReceipt(6, 3, 'PROJECT-WH-2-RECEIPT');
 });
 
-function projectReceipt(int $warehouseId, float $qty, string $externalId): Document
+function projectReceipt(int $warehouseId, int|float|string $qty, string $externalId): Document
 {
     return app(InventoryManager::class)->post(new DocumentData(
         type: 'purchase_receipt',
@@ -69,7 +70,7 @@ function projectReceipt(int $warehouseId, float $qty, string $externalId): Docum
 
 function projectAllocationData(
     string $number,
-    float $qty,
+    int|float|string $qty,
     int $siteId = 3,
     int $warehouseId = 4,
     string $projectId = 'PROJECT-1',
@@ -198,15 +199,15 @@ test('AC11-06 reporting totals allocation consumption release and remaining from
     $all = app(ProjectAllocationReport::class)->totals('App\\Models\\Project', 'PROJECT-1');
     $siteOne = app(ProjectAllocationReport::class)->totals('App\\Models\\Project', 'PROJECT-1', 3, 1);
 
-    expect($all->allocatedQty)->toBe(9.0)
-        ->and($all->consumedQty)->toBe(2.0)
-        ->and($all->releasedQty)->toBe(1.0)
-        ->and($all->remainingQty)->toBe(6.0)
+    expect(Decimal::of($all->allocatedQty))->toBe('9.000000')
+        ->and(Decimal::of($all->consumedQty))->toBe('2.000000')
+        ->and(Decimal::of($all->releasedQty))->toBe('1.000000')
+        ->and(Decimal::of($all->remainingQty))->toBe('6.000000')
         ->and($all->allocationCount)->toBe(3)
-        ->and($siteOne->allocatedQty)->toBe(8.0)
-        ->and($siteOne->consumedQty)->toBe(2.0)
-        ->and($siteOne->releasedQty)->toBe(1.0)
-        ->and($siteOne->remainingQty)->toBe(5.0)
+        ->and(Decimal::of($siteOne->allocatedQty))->toBe('8.000000')
+        ->and(Decimal::of($siteOne->consumedQty))->toBe('2.000000')
+        ->and(Decimal::of($siteOne->releasedQty))->toBe('1.000000')
+        ->and(Decimal::of($siteOne->remainingQty))->toBe('5.000000')
         ->and($siteOne->allocationCount)->toBe(2);
 });
 
@@ -283,4 +284,18 @@ test('AC11-09 Project has no sibling dependency and works with bridges disabled'
             expect($dependency)->not->toStartWith('elgibor-solution/laravel-inventory-');
         }
     }
+});
+
+test('allocation accepts exactly the available quantity at a decimal boundary', function (): void {
+    // Warehouse 4 holds 20: issue 19.8 and 0.1, leaving exactly 0.1 (float: 20 - 19.8 - 0.1 = 0.09999999999999928).
+    foreach (['DEC-GI-1' => '19.8', 'DEC-GI-2' => 0.1] as $key => $qty) {
+        app(InventoryManager::class)->post(new DocumentData('goods_issue', 3, '2026-09-07', [new LineData(1, 1, 4, $qty)], $key));
+    }
+
+    app(ProjectAllocationService::class)->allocate(projectAllocationData('ALLOC-DEC', 0.1));
+    $totals = app(ProjectAllocationReport::class)->totals('App\\Models\\Project', 'PROJECT-1');
+
+    expect($totals->allocatedQty)->toBe('0.100000')
+        ->and($totals->remainingQty)->toBe('0.100000')
+        ->and(app(InventoryManager::class)->availability(1, 4)->availableQty())->toBe('0.000000');
 });

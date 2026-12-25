@@ -5,6 +5,7 @@ namespace ESolution\InventoryLibrary\Services;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\Serial;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryLibrary\Models\Circulation;
 use ESolution\InventoryLibrary\Models\Hold;
 use Illuminate\Support\Carbon;
@@ -201,7 +202,7 @@ final class CirculationService
                 $hold->update(['status' => 'expired']);
                 continue;
             }
-            if ($this->inventory->availability((int) $serial->item_id, (int) $serial->warehouse_id)->availableQty() < 1) {
+            if (Decimal::cmp($this->inventory->availability((int) $serial->item_id, (int) $serial->warehouse_id)->availableQty(), 1) < 0) {
                 return null;
             }
             $hours = (int) config('inventory-library.ready_hours', 48);
@@ -243,7 +244,7 @@ final class CirculationService
 
     private function assertAvailable(Serial $serial): void
     {
-        if ($this->inventory->availability((int) $serial->item_id, (int) $serial->warehouse_id)->availableQty() < 1) {
+        if (Decimal::cmp($this->inventory->availability((int) $serial->item_id, (int) $serial->warehouse_id)->availableQty(), 1) < 0) {
             throw new \DomainException('No available copy stock.');
         }
     }

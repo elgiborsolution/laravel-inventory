@@ -90,9 +90,9 @@ $order = $service->complete(
     actualComponentQtyByItem: [1 => 6], trxDate: '2026-10-08',
 );
 $result = ['id' => $order->id, 'status' => $order->status,
-    'actual_output_qty' => (float) $order->actual_output_qty,
-    'actual_component_cost' => (float) $order->actual_component_cost,
-    'output_unit_cost' => (float) $order->output_unit_cost];
+    'actual_output_qty' => $order->actual_output_qty,
+    'actual_component_cost' => $order->actual_component_cost,
+    'output_unit_cost' => $order->output_unit_cost];
 ```
 
 Jika biaya bahan 5000/unit, proyeksi hasil complete adalah:
@@ -104,11 +104,11 @@ Jika biaya bahan 5000/unit, proyeksi hasil complete adalah:
 | Method | Input / default | Hasil, efek, dan retry |
 |---|---|---|
 | `BomService::create` | code/name:string nonkosong, outputItemId:int | Model BOM; membuat master, tidak idempotent berdasarkan request key. Kode duplikat dapat ditolak constraint. |
-| `createVersion` | ID master:int, outputQty:float >0, components:list<BomComponentData> tidak kosong; effectiveFrom/effectiveTo:?string=null | Model versi draft dengan components; setiap panggilan membuat versi baru. Component DTO: itemId/uomId:int, qty:float >0, sequence:int=0. |
+| `createVersion` | ID master:int, outputQty:int\|float\|string >0, components:list<BomComponentData> tidak kosong; effectiveFrom/effectiveTo:?string=null | Model versi draft dengan components; setiap panggilan membuat versi baru. Component DTO: itemId/uomId:int, qty:int\|float\|string >0, sequence:int=0. |
 | `activate` | versionId:int | Versi status active, data kemudian immutable. Pemanggilan ulang versi tersebut mengembalikan versi yang sudah aktif/published. |
 | `assertVersionItems` | Model versi | void; memeriksa output dan bahan masih aktif/diizinkan. Contoh `$definitions->assertVersionItems($version)`. |
 | `ProductionOrderService::create` | DTO ProductionOrderData di atas | Model order status planned; belum ada perubahan stok. Nomor yang sudah ada memeriksa field identitas. |
-| `complete` | ID order:int, actualOutputQty:float >0; actualComponentQtyByItem=[], componentLocationByItem=[], outputLocationId=null, trxDate=null (hari ini) | Model completed dengan cost dan referensi dokumen; konsumsi bahan + penerimaan hasil atomik. Retry completed mengembalikan hasil lama, tidak mengoreksi qty dengan payload baru. |
+| `complete` | ID order:int, actualOutputQty:int\|float\|string >0; actualComponentQtyByItem=[], componentLocationByItem=[], outputLocationId=null, trxDate=null (hari ini) | Model completed dengan cost dan referensi dokumen; konsumsi bahan + penerimaan hasil atomik. Retry completed mengembalikan hasil lama, tidak mengoreksi qty dengan payload baru. |
 
 `actualComponentQtyByItem` berbentuk map itemId=>qty; key yang tidak ada di versi
 ditolak. Tanpa override, kebutuhan mengikuti plannedQty/outputQty versi. Kuantitas
@@ -121,7 +121,7 @@ menduplikasi item atau mengonsumsi outputnya sendiri, stok kurang, accounting ak
 `complete()` bukan endpoint edit produksi; buat alur koreksi host jika perlu.
 
 ProductionOrderData wajib: orderNo:string, bomVersionId/organizationId/warehouseId:int,
-plannedQty:float. Opsional: sourceMode='mts', sourceType/sourceId=null,
+plannedQty:int|float|string. Opsional: sourceMode='mts', sourceType/sourceId=null,
 parentOrderId=null, meta=[]. Mode mts/mto/bto/ato; mode selain mts memerlukan
 sourceType/sourceId. parentOrderId menghubungkan WIP; output parent harus menjadi
 komponen child dan parent selesai sebelum child diselesaikan. Completion juga

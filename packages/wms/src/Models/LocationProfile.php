@@ -14,7 +14,6 @@ class LocationProfile extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'capacity_qty' => 'float',
         'put_away_enabled' => 'boolean',
         'picking_enabled' => 'boolean',
     ];

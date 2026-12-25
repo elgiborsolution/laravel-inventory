@@ -13,8 +13,6 @@ class RecipeComponent extends Model
 
     protected $guarded = [];
 
-    protected $casts = ['qty' => 'float'];
-
     public function version(): BelongsTo
     {
         return $this->belongsTo(RecipeVersion::class, 'recipe_version_id');

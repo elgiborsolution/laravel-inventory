@@ -14,7 +14,6 @@ final class ConsignmentSettlement extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'qty_sold' => 'float',
         'sale_date' => 'date',
         'settled_at' => 'datetime',
     ];

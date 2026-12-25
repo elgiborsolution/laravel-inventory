@@ -13,7 +13,7 @@ class Task extends Model
 
     protected $guarded = [];
 
-    protected $casts = ['qty' => 'float', 'meta' => 'array'];
+    protected $casts = ['meta' => 'array'];
 
     public function document(): BelongsTo
     {

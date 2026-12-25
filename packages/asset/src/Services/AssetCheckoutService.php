@@ -5,6 +5,7 @@ namespace ESolution\InventoryAsset\Services;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\Serial;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryAsset\DTO\CheckoutData;
 use ESolution\InventoryAsset\Models\ActiveAllocation;
 use ESolution\InventoryAsset\Models\AssetCheckout;
@@ -35,7 +36,7 @@ final class AssetCheckoutService
             if (ActiveAllocation::query()->where('serial_id', $serial->getKey())->exists()) {
                 throw new \DomainException('Asset serial already has an active allocation.');
             }
-            if ($this->inventory->availability((int) $item->getKey(), $data->warehouseId)->availableQty() < 1) {
+            if (Decimal::cmp($this->inventory->availability((int) $item->getKey(), $data->warehouseId)->availableQty(), 1) < 0) {
                 throw new \DomainException('Asset serial has no available stock to reserve.');
             }
 

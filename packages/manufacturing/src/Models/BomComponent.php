@@ -11,8 +11,6 @@ class BomComponent extends Model
 
     protected $guarded = [];
 
-    protected $casts = ['qty' => 'float'];
-
     public function version(): BelongsTo
     {
         return $this->belongsTo(BomVersion::class, 'bom_version_id');

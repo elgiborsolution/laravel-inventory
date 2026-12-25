@@ -3,19 +3,29 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [3.2.0] - 2026-12-25
+## [4.0.0] - 2026-12-25
+
+### Upgrading from 3.x
+- Amounts and quantities are 6-decimal numeric strings (e.g. `"8.000000"`), no longer floats:
+  availability, valuation, movements, Stock Card rows, `CostingResult`, `AccountingPostingData::$totalCost`,
+  `Item::toBaseQty()`/`baseUnitsPer()`, `Reservation::$remaining_qty`, and the bundled modules' DTOs,
+  reports and decimal model attributes. Compare them with `Decimal::cmp()` or `bccomp()`, not `===`
+  or float casts; JSON output carries strings.
+- Inputs accept `int|float|string`; pass strings for exact values. NaN, INF, scientific notation and
+  non-numbers are rejected.
+- Bundled modules require Core `^4.0`; `dev-main` is `4.x-dev`.
+- Details in README "Upgrading → 4.0".
 
 ### Changed
 - Quantity and money math uses bcmath on 6-decimal strings (half-up rounding, 12-decimal
-  intermediate division) instead of float, via the new `ESolution\Inventory\Support\Decimal`.
-  Availability, valuation, movements, Stock Card rows, `CostingResult`, `AccountingPostingData::$totalCost`
-  and `Item::toBaseQty()`/`baseUnitsPer()` return strings instead of floats; inputs accept
-  `int|float|string`. See README "Upgrading → 3.2".
+  intermediate division) instead of float, via the new `ESolution\Inventory\Support\Decimal`,
+  in Core and in every bundled module (Project, Retail, WMS, Manufacturing, Food, Asset, Library).
 - Amounts handed to laravel-accounting are decimal strings.
 
 ### Fixed
 - Values above ~1e8 with decimals lost digits when persisted (PHP casts floats to 14 significant digits),
-  e.g. `3 × 123456789.123457` was stored as `370370367.37038`.
+  e.g. `3 × 123456789.123457` was stored as `370370367.37038`. Also affected Production Order /
+  RecipeBatch costs, consignment reference values and WMS LPN contents.
 - Availability comparisons misfired on float residue: after receiving 0.3 and issuing 0.1 twice,
   reserving the remaining 0.1 was refused (`0.09999999999999998 < 0.1`).
 - An issue that empties a FIFO pool takes the remaining value, so a pool at quantity 0 is worth exactly 0

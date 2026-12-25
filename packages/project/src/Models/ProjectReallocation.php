@@ -11,8 +11,6 @@ class ProjectReallocation extends Model
 
     protected $guarded = [];
 
-    protected $casts = ['qty' => 'float'];
-
     public function sourceAllocation(): BelongsTo
     {
         return $this->belongsTo(ProjectAllocation::class, 'source_allocation_id');

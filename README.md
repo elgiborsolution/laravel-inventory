@@ -297,10 +297,13 @@ applications that expose inventory endpoints must authorize them with
 
 ## Upgrading
 
-### 3.2
+### 4.0 (from 3.x)
 
-Quantity and money math now uses bcmath on decimal strings (6 decimals, half-up;
-division at 12 decimals before the final rounding) instead of float. No migration.
+Major release: quantity and money math now uses bcmath on decimal strings (6 decimals,
+half-up; division at 12 decimals before the final rounding) instead of float, in Core and
+in the bundled modules (`packages/*`, which now require Core `^4.0`). No migration.
+Compare returned values with `ESolution\Inventory\Support\Decimal::cmp()` or `bccomp()`,
+not `===` or float casts.
 
 - **Return types changed from float to string** (6-decimal numeric strings such as
   `"8.000000"`). Arithmetic and loose comparisons (`<`, `==`) on them still work in PHP,
@@ -315,11 +318,22 @@ division at 12 decimals before the final rounding) instead of float. No migratio
     laravel-accounting (which parses strings with bcmath);
   - `Item::baseUnitsPer()`, `Item::toBaseQty()`, `KitService::componentQty()`,
     `Reservation::$remaining_qty`, `StockLedger::signedTotals()`;
-  - the `_inventory_pricing` and `_stock_count` line metadata values.
+  - the `_inventory_pricing` and `_stock_count` line metadata values;
+  - bundled modules: Project `AllocationData::$qty` and `AllocationTotals`, Retail
+    `ConsignmentPosition`, WMS `PickingRequest`/`PutAwayRequest`/`PickingSuggestion::$qty`,
+    `LocationInventory::quantity()` and `LocationCandidates::occupiedQty()`/`itemQty()`,
+    Manufacturing `BomComponentData::$qty`/`ProductionOrderData::$plannedQty`, Food
+    `RecipeComponentData::$qty`/`RecipeBatchData::$plannedQty`.
+  The bundled modules' models no longer cast decimal columns to `float` (BOM/Recipe
+  versions and components, Production Orders and variances, Recipe batches, WMS tasks,
+  LPN contents, replenishment rules, location profiles, consignment terms and
+  settlements, Project reallocations): those attributes are the raw database value
+  (numeric string on MySQL/PostgreSQL).
   A subclass that overrides `Item::baseUnitsPer()`/`toBaseQty()` with a `float` return
   type must change it to `string`.
 - **Inputs accept `int|float|string`.** `LineData`, `ReservationConsumptionData`,
-  `reserve()`, `reserveKit()`, `release()`, `consume()` and `lock()` take decimal strings;
+  `reserve()`, `reserveKit()`, `release()`, `consume()`, `lock()` and the bundled modules'
+  quantity/cost parameters and DTOs take decimal strings;
   pass strings for exact values (a float such as `123456789012.345678` has already lost
   digits). Non-numeric strings, NaN, INF and scientific notation (`1e5`) are rejected.
 - `ReservationRepository::activeRemaining()` now returns `int|float|string`; existing

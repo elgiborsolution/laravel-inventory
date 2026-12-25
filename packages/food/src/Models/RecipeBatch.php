@@ -14,10 +14,6 @@ class RecipeBatch extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'planned_qty' => 'float',
-        'actual_output_qty' => 'float',
-        'actual_component_cost' => 'float',
-        'output_unit_cost' => 'float',
         'completed_at' => 'datetime',
         'meta' => 'array',
     ];
