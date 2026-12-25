@@ -3,6 +3,71 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.1.0] - 2026-12-25
+
+Release-gate pass for the Core scope (Phases 0–4). Every checked item in
+`IMPLEMENTATION_TODO.md` now cites its code and test; vertical phases are deferred
+to the vertical packages (`- [~]`). Product decisions of 2026-12-25 are recorded
+in the checklist (see "Decisions"); `composer release:preflight` is clear.
+
+### Added
+- Weighted Average posting: `inventory.costing.weighted_average.basis` = `period`
+  (inventory calendar period, else calendar month) or `batch` (open cost layers).
+- Costing-method precedence: `costing` policy override for item+location, item,
+  location, then `inv_items.costing_method`, then the config default.
+- Stock locks and freezes are enforced at warehouse/rack scope:
+  `Inventory::lock()`, `freeze()`, `unlock()`; migration adds `inv_stock_locks.mode`.
+- Deduplicated reorder notifications: `inv_reorder_rules`, `inv_reorder_notifications`,
+  `inventory:reorder:check`, `Events\ReorderPointReached` (after commit).
+- `ItemRepository`, append-only `LedgerRepository`, `ReservationRepository` contracts;
+  `Inventory::movements()` and `Inventory::valuation()` scoped queries.
+- Category `policies.tracking` defaults for item tracking.
+- Database constraints: batch/serial ownership composite foreign keys, reservation
+  totals CHECK, `scope_type` CHECK (`warehouse`/`rack`); triggers on SQLite.
+- Bundle/Kit (FR-07): `item_type = 'kit'` with `inv_kit_components`;
+  `Inventory::defineKit()`, `kitAvailability()`, `reserveKit()`; kit issues expand
+  into component movements in the same transaction (each component's own costing,
+  kit cost = sum, no kit ledger/Stock Card rows) and reverse by component; kit
+  receipts are rejected unless `inventory.kits.explode_on_receipt` is enabled
+  (cost split by `cost_share`, default equal per component line). A kit bill
+  cannot change while component reservations are open.
+  Requires `ext-bcmath`.
+- Tests: full suite on MySQL 8.4 and PostgreSQL 16 in CI, real
+  `elgibor-solution/laravel-accounting` and `e-solution/laravel-approval-flow`
+  fixtures ("Optional packages" job), parallel approval submit/callback,
+  reservation, and lock races.
+
+### Fixed
+- Items configured for `weighted_average` were silently costed as FIFO.
+- Stock locks only reduced reported availability and never blocked a movement.
+- Certificates could reference anything; they now require an existing Batch or Serial.
+- Organization/storage nodes are validated against enabled levels and parent order.
+- MySQL rollback of the unique reversal index migration failed (error 1553).
+- Reversal now also supports rack scope, average costing and batch/serial lines;
+  an average-costed document is reversible only while it is the last movement in
+  its cost pool (otherwise rejected; correct with an adjustment). The check uses
+  the method recorded on the ledger row (new `inv_stock_ledgers.costing_method`),
+  so changing an item's method later cannot bypass it.
+- Location (rack) costing overrides under warehouse costing scope mixed methods in
+  one pool; they now require `costing.scope = rack` and are rejected otherwise.
+- Weighted Average period basis counted reversals and reversed receipts as receipts.
+- Multi-warehouse postings, transfers and reversals take warehouse locks in id order
+  so they cannot deadlock with a freeze or lock.
+
+### Changed
+- Unknown costing methods are rejected instead of falling back to FIFO.
+- See README "Upgrading 3.1" before migrating: new constraints fail on existing
+  invalid rows.
+
+### Decisions (approved by product owner 2026-12-25)
+- Accounting: keep the post-commit journal with recorded failure and idempotent
+  retry (`inventory:accounting:sync`); AC-20 and the posting order are reworded.
+- BLOCK-01: approval rejection returns every type to Draft by default; override per
+  type with `inventory.approval.rejection_status_map` (draft or cancelled).
+- BLOCK-05: transfer destination is a warehouse only; link documents via
+  `source_type`/`source_id`.
+- BLOCK-07: Bundle/Kit built in this release (see Added).
+
 ## [3.0.0] - 2026-12-25
 
 ### Fixed

@@ -131,8 +131,9 @@ opname untuk persediaan perpetual. Pilih `inventory.costing.default_method =
 moving_average` (atau `costing_method` pada item). Default tetap FIFO. Moving
 Average memakai nilai ledger tersisa dibagi kuantitas dalam scope gudang/rak;
 lapisan fisik tetap dipilih menurut aturan tracking dan tidak menjadi sumber HPP
-Moving Average. Histori ledger tidak diubah. Weighted Average masih memiliki
-acceptance TODO tersendiri; jangan menganggap semua pilihan costing sudah setara.
+Moving Average. Histori ledger tidak diubah. Weighted Average (`weighted_average`)
+menilai issue dari agregat periode (kalender inventori, atau bulan kalender) atau
+dari layer terbuka (`inventory.costing.weighted_average.basis = batch`); lihat README.
 
 ### Purchase and sales prices
 

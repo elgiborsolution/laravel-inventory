@@ -291,6 +291,30 @@ test('stock locks are included in the available quantity calculation', function 
         ->and($availability->availableQty())->toBe(7.0);
 });
 
-test('parallel reservation availability enforcement')->todo(
-    'Requires independent MySQL/PostgreSQL connections to prove row-lock serialization.',
-);
+test('parallel reservation availability enforcement', function (): void {
+    if (! getenv('INVENTORY_TEST_DATABASE')) {
+        $this->markTestSkipped('Requires an isolated MySQL/PostgreSQL database via INVENTORY_TEST_DATABASE.');
+    }
+    require_once dirname(__DIR__) . '/Support/concurrency.php';
+    $this->postReceipt(5, externalId: 'AC4-PARALLEL-GR');
+
+    $results = concurrentStockOperations(
+        [['reserve', 'SO-PAR-A:3'], ['reserve', 'SO-PAR-B:3']],
+        ['INVENTORY_WORKER_RESERVATION_POLICY' => '1'],
+    );
+
+    expect(count(array_filter($results, fn($result) => isset($result['id']))))->toBe(1)
+        ->and(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(1)
+        ->and((float) Reservation::query()->sum('reserved_qty'))->toBe(3.0);
+});
+
+test('reserve is not idempotent and full release is safe to retry, as documented', function (): void {
+    $manager = app(InventoryManager::class);
+    $manager->reserve(1, 2, 1, 'App\\Models\\SalesOrder', 'SO-RETRY');
+    $second = $manager->reserve(1, 2, 1, 'App\\Models\\SalesOrder', 'SO-RETRY');
+
+    expect(Reservation::query()->where('source_type', 'App\\Models\\SalesOrder')->where('source_id', 'SO-RETRY')->count())->toBe(2);
+    $manager->release($second->id);
+    expect(fn() => $manager->release($second->id))->toThrow(DomainException::class)
+        ->and((float) $second->fresh()->released_qty)->toBe(2.0);
+});

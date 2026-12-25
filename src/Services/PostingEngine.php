@@ -6,10 +6,12 @@ use ESolution\Inventory\Bridges\Support\TenantResolver;
 use ESolution\Inventory\Contracts\AccountingBridge;
 use ESolution\Inventory\Contracts\ApprovalBridge;
 use ESolution\Inventory\Contracts\DocumentTypeRegistry;
+use ESolution\Inventory\Contracts\LedgerRepository;
 use ESolution\Inventory\Contracts\MovementPolicyRegistry;
 use ESolution\Inventory\Contracts\OwnershipNeutralMovementPolicy;
 use ESolution\Inventory\Contracts\ValidatesAccountingPosting;
 use ESolution\Inventory\Drivers\Costing\MovingAverageDriver;
+use ESolution\Inventory\Drivers\Costing\WeightedAverageDriver;
 use ESolution\Inventory\DTO\AccountingPostingData;
 use ESolution\Inventory\DTO\ApprovalContext;
 use ESolution\Inventory\DTO\DocumentData;
@@ -45,15 +47,21 @@ final class PostingEngine
         private readonly ReservationService $reservations,
         private readonly MovementPolicyRegistry $movementPolicies,
         private readonly TrackingPolicy $tracking,
+        private readonly CostingMethodResolver $costingMethods,
+        private readonly StockLockService $locks,
+        private readonly LedgerRepository $ledger,
+        private readonly KitService $kits,
     ) {}
 
     public function post(DocumentData $data): Document
     {
         $hash = $this->payloadHash($data);
+        $itemIds = array_map(fn(LineData $line): int => $line->itemId, $data->lines);
+        $lockIds = $this->kits->lockIds($itemIds);
 
-        return DB::transaction(function () use ($data, $hash): Document {
-            Item::query()->whereIn('id', array_map(fn(LineData $line): int => $line->itemId, $data->lines))
-                ->orderBy('id')->lockForUpdate()->get();
+        return DB::transaction(function () use ($data, $hash, $itemIds, $lockIds): Document {
+            // Kit components lock with the line items in one id order; the locking read must come first.
+            $this->kits->lockItems($itemIds, $lockIds);
             $existing = $this->findIdempotentDocument($data);
             if ($existing !== null) {
                 if (! hash_equals((string) $existing->idempotency_hash, $hash)) {
@@ -120,9 +128,11 @@ final class PostingEngine
                     }
                 }
             }
+            $lines = [];
             foreach ($data->lines as $index => $lineData) {
-                $this->createAndValidateLine($document, $lineData, $index + 1, $definition->direction);
+                $lines[] = $this->createAndValidateLine($document, $lineData, $index + 1, $definition->direction);
             }
+            $this->expandKits($document, $lines, count($lines) + 1, $definition->direction);
 
             if ($document->lines()->count() === 0) {
                 throw new \DomainException('An inventory document must contain at least one line.');
@@ -213,6 +223,7 @@ final class PostingEngine
         // Serialize stock mutations with transfers/reversals, including empty scopes.
         Item::query()->whereIn('id', $document->lines()->select('item_id'))
             ->orderBy('id')->lockForUpdate()->get();
+        $this->locks->lockWarehouses(DocumentLine::query()->where('document_id', $document->getKey())->pluck('warehouse_id')->all());
         $hasOwnershipNeutralReceipt = false;
         $hasOwnedReceipt = false;
         foreach (DocumentLine::query()->where('document_id', $document->getKey())->orderBy('line_no')->get() as $line) {
@@ -225,9 +236,16 @@ final class PostingEngine
                 $lineDirection = $this->prepareStockCount($line);
             }
             $movementPolicy?->validate($line, $lineDirection);
-            if (Item::query()->findOrFail($line->item_id)->item_type !== 'stock' || $lineDirection === 'none') {
+            $lineItem = Item::query()->findOrFail($line->item_id);
+            if ($lineItem->item_type !== 'stock' || $lineDirection === 'none') {
                 continue;
             }
+            $this->locks->assertMovementAllowed(
+                $line,
+                $lineDirection,
+                (string) $document->document_type,
+                $lineItem->toBaseQty((float) $line->qty + (float) $line->qty_bonus, (int) $line->uom_id),
+            );
             if ($lineDirection === 'in') {
                 $movementPolicy instanceof OwnershipNeutralMovementPolicy
                     ? $hasOwnershipNeutralReceipt = true
@@ -250,6 +268,7 @@ final class PostingEngine
         foreach ($stockLines as $line) {
             $this->stockCards->refresh($line);
         }
+        $this->recordKitCosts($document);
 
         $meta = $document->meta ?? [];
         $meta['_accounting_context']['skip'] = $hasOwnershipNeutralReceipt;
@@ -360,13 +379,13 @@ final class PostingEngine
             throw new \DomainException("Line {$lineNo}: item is inactive.");
         }
 
-        if ($isCount && ($item->item_type !== 'stock' || ! empty($item->tracking)
+        if ($isCount && ($item->item_type !== 'stock' || $item->trackingPolicy() !== []
             || $data->batchId !== null || $data->serialId !== null || $data->qtyBonus !== 0.0
             || (int) $item->base_uom_id !== $data->uomId || $data->transactionPrice !== null)) {
             throw new \DomainException('Stock count requires untracked stock in base UOM without bonus or transaction pricing.');
         }
         $meta = $data->meta;
-        if (isset($meta['_inventory_pricing']) || isset($meta['_stock_count'])) {
+        if (isset($meta['_inventory_pricing']) || isset($meta['_stock_count']) || isset($meta['_kit']) || isset($meta['_kit_cost'])) {
             throw new \DomainException('Reserved inventory metadata cannot be supplied by callers.');
         }
         $unitCost = $data->unitCost;
@@ -390,15 +409,23 @@ final class PostingEngine
         if ($unitCost !== null && (! is_finite($unitCost) || $unitCost < 0)) {
             throw new \DomainException('Unit cost must be finite and non-negative.');
         }
-        if ($direction === 'in' && $item->item_type === 'stock' && ($unitCost === null || $unitCost < 0)) {
+        if ($item->item_type === 'kit') {
+            if ($direction === 'in' && ! (bool) config('inventory.kits.explode_on_receipt', false)) {
+                throw new \DomainException("Line {$lineNo}: receiving a kit is disabled; receive its components or enable inventory.kits.explode_on_receipt.");
+            }
+            if ($data->batchId !== null || $data->serialId !== null) {
+                throw new \DomainException("Line {$lineNo}: a kit line cannot carry a batch or serial.");
+            }
+        }
+        if ($direction === 'in' && in_array($item->item_type, ['stock', 'kit'], true) && ($unitCost === null || $unitCost < 0)) {
             throw new \DomainException("Line {$lineNo}: inbound stock requires a non-negative unit cost.");
         }
 
-        if ($item->item_type === 'stock') {
+        if (in_array($item->item_type, ['stock', 'kit'], true)) {
             $item->baseUnitsPer($data->uomId);
         }
         if ($data->uomId !== (int) $item->base_uom_id
-            && (! empty($item->tracking) || $data->batchId !== null || $data->serialId !== null)) {
+            && ($item->trackingPolicy() !== [] || $data->batchId !== null || $data->serialId !== null)) {
             throw new \DomainException("Line {$lineNo}: batch- or serial-tracked lines must use the item's base UOM.");
         }
 
@@ -477,9 +504,17 @@ final class PostingEngine
     private function consumeLinkedReservations(Document $document): void
     {
         foreach ((array) ($document->meta['_reservation_consumptions'] ?? []) as $consumption) {
-            $line = $document->lines()
+            $line = DocumentLine::query()->where('document_id', $document->getKey())
                 ->where('line_no', (int) ($consumption['lineNo'] ?? 0))
                 ->firstOrFail();
+            if ($this->kits->isKit((int) $line->item_id)) {
+                // A kit reservation is held on its components: consume against the matching component line.
+                $itemId = (int) Reservation::query()->whereKey((int) ($consumption['reservationId'] ?? 0))->value('item_id');
+                $parentLineNo = (int) $line->line_no;
+                $line = DocumentLine::query()->where('document_id', $document->getKey())->where('item_id', $itemId)->get()
+                    ->first(fn(DocumentLine $component): bool => (int) ($component->meta['_kit']['parent_line_no'] ?? 0) === $parentLineNo)
+                    ?? throw new \DomainException('Reservation item is not a component of the referenced kit line.');
+            }
             $this->reservations->consume(
                 (int) ($consumption['reservationId'] ?? 0),
                 (float) ($consumption['qty'] ?? 0),
@@ -489,11 +524,121 @@ final class PostingEngine
         }
     }
 
-    private function usesMovingAverage(DocumentLine $line): bool
+    /**
+     * Append one component line per kit line: component base qty = kit base qty x qty per kit.
+     * The kit parent line stays non-stocked (no ledger, no Stock Card); components post with their own costing.
+     *
+     * @param list<DocumentLine> $lines
+     */
+    private function expandKits(Document $document, array $lines, int $nextLineNo, string $direction): void
     {
-        $item = Item::query()->findOrFail($line->item_id);
+        foreach ($lines as $parent) {
+            if (! $this->kits->isKit((int) $parent->item_id)) {
+                continue;
+            }
+            $kit = Item::query()->findOrFail($parent->item_id);
+            $kitQty = $kit->toBaseQty((float) $parent->qty, (int) $parent->uom_id);
+            $kitBonus = $kit->toBaseQty((float) $parent->qty_bonus, (int) $parent->uom_id);
+            $components = $this->kits->components((int) $kit->getKey());
+            // Receipt cost (paid quantity only) is split by cost share, default equal per component line.
+            $shares = $direction === 'in'
+                ? KitService::splitCost(bcmul(KitService::decimal((float) $parent->qty), KitService::decimal((float) $parent->unit_cost), 6), $components)
+                : [];
+            foreach ($components as $index => $component) {
+                $paidQty = $this->kits->componentQty($component['per_kit'], $kitQty);
+                // shortcut: the ledger stores qty x unit cost at 6 dp, so a share not divisible by qty may drift by < qty x 0.0000005.
+                $unitCost = $direction === 'in' && $paidQty > 0
+                    ? (float) KitService::roundHalfUp(bcdiv($shares[$index], KitService::decimal($paidQty), 12))
+                    : null;
+                $line = $this->createAndValidateLine($document, new LineData(
+                    (int) $component['item']->getKey(),
+                    (int) $component['item']->base_uom_id,
+                    (int) $parent->warehouse_id,
+                    $paidQty,
+                    $parent->storage_location_id === null ? null : (int) $parent->storage_location_id,
+                    $this->kits->componentQty($component['per_kit'], $kitBonus),
+                    $unitCost,
+                ), $nextLineNo++, $direction);
+                $line->meta = array_merge($line->meta ?? [], ['_kit' => [
+                    'parent_line_no' => (int) $parent->line_no,
+                    'kit_item_id' => (int) $kit->getKey(),
+                    'qty_per_kit' => $component['per_kit'],
+                ]]);
+                $line->save();
+            }
+        }
+    }
 
-        return ($item->costing_method ?? config('inventory.costing.default_method')) === 'moving_average';
+    /** Kit cost = sum of its component ledger amounts, recorded on the kit line for reporting. */
+    private function recordKitCosts(Document $document): void
+    {
+        $lines = DocumentLine::query()->where('document_id', $document->getKey())->orderBy('line_no')->get();
+        foreach ($lines as $parent) {
+            $componentIds = $lines->filter(fn(DocumentLine $line): bool => (int) ($line->meta['_kit']['parent_line_no'] ?? 0) === (int) $parent->line_no)
+                ->map(fn(DocumentLine $line): int => (int) $line->getKey())->values()->all();
+            if ($componentIds === []) {
+                continue;
+            }
+            $cost = '0';
+            foreach (StockLedger::query()->whereIn('document_line_id', $componentIds)->pluck('amount') as $amount) {
+                $cost = bcadd($cost, KitService::decimal((float) $amount), 6);
+            }
+            $parent->meta = array_merge($parent->meta ?? [], ['_kit_cost' => $cost]);
+            $parent->save();
+        }
+    }
+
+    private function costingMethod(DocumentLine $line): string
+    {
+        return $this->costingMethods->resolve(
+            Item::query()->findOrFail($line->item_id),
+            $line->storage_location_id === null ? null : (int) $line->storage_location_id,
+        );
+    }
+
+    /** Average methods value issues from the scope pool; layers then only track quantity. */
+    private function usesAverageCost(DocumentLine $line): bool
+    {
+        return in_array($this->costingMethod($line), ['moving_average', 'weighted_average'], true);
+    }
+
+    /**
+     * Weighted Average unit cost per `inventory.costing.weighted_average.basis`:
+     * `period` = (opening balance before the period + receipts in the period up to the document date, excluding
+     * reversals and reversed documents)
+     * over the same quantities, period = the organization's inventory calendar row, else the calendar month;
+     * `batch` = weighted average of the open cost layers being consumed.
+     *
+     * @param list<array{id: int, qty: float, unit_cost: float}> $openLayers
+     */
+    private function weightedAverageCost(DocumentLine $line, float $quantity, array $openLayers): ?float
+    {
+        if (config('inventory.costing.weighted_average.basis', 'period') === 'batch') {
+            return (new WeightedAverageDriver())->issue($openLayers, $quantity)->unitCost;
+        }
+        $document = Document::query()->findOrFail($line->document_id);
+        $trxDate = $document->trx_date->toDateString();
+        $periodStart = DB::table('inv_inventory_calendars')
+            ->where('organization_id', $document->organization_id)
+            ->whereDate('period_start', '<=', $trxDate)->whereDate('period_end', '>=', $trxDate)
+            ->value('period_start') ?? $document->trx_date->copy()->startOfMonth()->toDateString();
+        [$scope] = $this->depth->costingScope((int) $line->warehouse_id, $line->storage_location_id === null ? null : (int) $line->storage_location_id);
+        $scoped = fn(\Closure $dates): Builder => StockLedger::query()->where('item_id', $line->item_id)
+            ->where('warehouse_id', $line->warehouse_id)
+            ->when($scope === 'rack', fn(Builder $query) => $query->where('storage_location_id', $line->storage_location_id))
+            ->whereIn('document_line_id', DocumentLine::query()->select('id')->whereIn(
+                'document_id',
+                Document::query()->select('id')->whereKeyNot($line->document_id)->where($dates),
+            ));
+        [$openQty, $openValue] = StockLedger::signedTotals($scoped(fn($query) => $query->whereDate('trx_date', '<', (string) $periodStart)));
+        // Period receipts are genuine inbound documents: a reversal and the document it reversed cancel out.
+        // Transfer-ins count at their carried cost.
+        [$inQty, $inValue] = StockLedger::signedTotals($scoped(fn($query) => $query->whereDate('trx_date', '>=', (string) $periodStart)
+            ->whereDate('trx_date', '<=', $trxDate)->where('document_type', '!=', 'reversal')
+            ->where('status', '!=', DocumentStatus::REVERSED->value))->where('direction', 'in'));
+        $poolQty = $openQty + $inQty;
+
+        return $poolQty > 0 ? ($openValue + $inValue) / $poolQty : null;
     }
 
     /** @return array{float, float} */
@@ -545,10 +690,10 @@ final class PostingEngine
         $purchaseAmount = (float) $line->qty * (float) $line->unit_cost;
         $blendedUnitCost = $costing ? $purchaseAmount / $quantity : 0.0;
 
-        if ($this->usesMovingAverage($line)) {
+        if ($this->usesAverageCost($line)) {
             [$currentQty, $currentValue] = $this->balance($line);
             if ($currentQty < 0 || $currentValue < 0) {
-                throw new \DomainException('Settle negative stock before using moving average.');
+                throw new \DomainException('Settle negative stock before using average costing.');
             }
             $receipt = (new MovingAverageDriver())->receipt($currentQty, $currentValue, $quantity, $blendedUnitCost);
             $purchaseAmount = $receipt->amount - $currentValue;
@@ -629,21 +774,7 @@ final class PostingEngine
                 throw new \DomainException('Insufficient stock at the requested storage location.');
             }
         }
-        $averageCost = null;
-        $averageAmount = null;
-        if ($costing && $this->usesMovingAverage($line)) {
-            [$balanceQty, $balanceValue] = $this->balance($line);
-            if ($balanceValue < 0) {
-                throw new \DomainException('Moving average requires a non-negative inventory value.');
-            }
-            // A finite positive stock pool is required even when FIFO negative stock is enabled.
-            $result = (new MovingAverageDriver())->issue([
-                ['qty' => $balanceQty, 'unit_cost' => $balanceQty > 0 ? $balanceValue / $balanceQty : 0.0],
-            ], $remaining);
-            $averageCost = $result->unitCost;
-            $averageAmount = round(min($result->amount, max(0.0, $balanceValue)), 6);
-        }
-        $issuedAmount = 0.0;
+        $method = $costing ? $this->costingMethod($line) : null;
         $layersQuery = CostLayer::query()
             ->where('inv_cost_layers.item_id', $line->item_id)
             ->where('inv_cost_layers.scope_type', $scopeType)
@@ -654,6 +785,27 @@ final class PostingEngine
             ->prepareIssueLayers($layersQuery, $item, Document::query()->findOrFail($line->document_id)->trx_date)
             ->lockForUpdate()
             ->get();
+        $averageCost = null;
+        $averageAmount = null;
+        if ($method === 'moving_average' || $method === 'weighted_average') {
+            [$balanceQty, $balanceValue] = $this->balance($line);
+            if ($balanceValue < 0) {
+                throw new \DomainException('Average costing requires a non-negative inventory value.');
+            }
+            $poolCost = $balanceQty > 0 ? $balanceValue / $balanceQty : 0.0;
+            if ($method === 'weighted_average') {
+                $poolCost = $this->weightedAverageCost($line, $remaining, $layers->map(fn(CostLayer $layer): array => [
+                    'id' => (int) $layer->getKey(), 'qty' => (float) $layer->remaining_qty, 'unit_cost' => (float) $layer->unit_cost,
+                ])->all()) ?? $poolCost;
+            }
+            // A finite positive stock pool is required even when FIFO negative stock is enabled.
+            $result = (new MovingAverageDriver())->issue([['qty' => $balanceQty, 'unit_cost' => $poolCost]], $remaining);
+            $averageCost = $result->unitCost;
+            // Emptying the scope takes exactly its remaining value, so no residue is left behind.
+            $averageAmount = round($balanceQty - $remaining < 0.0000001
+                ? $balanceValue : min($result->amount, max(0.0, $balanceValue)), 6);
+        }
+        $issuedAmount = 0.0;
 
         foreach ($layers as $layer) {
             if ($remaining <= 0) {
@@ -745,7 +897,7 @@ final class PostingEngine
         float $bonusQuantity = 0.0,
         ?float $amount = null,
     ): void {
-        StockLedger::create([
+        $this->ledger->append([
             'document_line_id' => $line->getKey(),
             'item_id' => $line->item_id,
             'warehouse_id' => $line->warehouse_id,
@@ -756,6 +908,7 @@ final class PostingEngine
             'unit_cost' => $unitCost,
             'amount' => $amount ?? round($quantity * $unitCost, 6),
             'cost_layer_id' => $layerId,
+            'costing_method' => $this->costingMethod($line),
         ]);
     }
 

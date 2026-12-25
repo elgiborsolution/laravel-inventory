@@ -86,6 +86,9 @@ final class InventoryServiceProvider extends ServiceProvider
             return $registry;
         });
         $this->app->singleton(MovementPolicyRegistry::class, MovementPolicyManager::class);
+        $this->app->singleton(\ESolution\Inventory\Contracts\ItemRepository::class, \ESolution\Inventory\Repositories\EloquentItemRepository::class);
+        $this->app->singleton(\ESolution\Inventory\Contracts\LedgerRepository::class, \ESolution\Inventory\Repositories\EloquentLedgerRepository::class);
+        $this->app->singleton(\ESolution\Inventory\Contracts\ReservationRepository::class, \ESolution\Inventory\Repositories\EloquentReservationRepository::class);
 
         $this->app->singleton(ConfigurationDepthResolver::class);
         $this->app->singleton(PolicyEngine::class);
@@ -93,6 +96,8 @@ final class InventoryServiceProvider extends ServiceProvider
         $this->app->singleton(StockCardManager::class);
         $this->app->singleton(TrackingPolicy::class);
         $this->app->singleton(StockAvailabilityService::class);
+        $this->app->singleton(\ESolution\Inventory\Services\StockLockService::class);
+        $this->app->singleton(\ESolution\Inventory\Services\CostingMethodResolver::class);
         $this->app->singleton(ReservationService::class);
         $this->app->singleton(PostingEngine::class);
         $this->app->singleton(ResumeApprovedDocument::class);
@@ -146,6 +151,7 @@ final class InventoryServiceProvider extends ServiceProvider
             $this->commands([
                 ValidateAccountingCommand::class,
                 \ESolution\Inventory\Commands\SyncAccountingCommand::class,
+                \ESolution\Inventory\Commands\CheckReorderCommand::class,
                 ValidateApprovalCommand::class,
                 ValidateConfigurationCommand::class,
                 ListModulesCommand::class,

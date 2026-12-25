@@ -39,7 +39,9 @@ when that column changes:
 - `approved`: transition Core to `approved`, then resume costing, ledger,
   accounting, Stock Card, and final posting exactly once;
 - `rejected`: apply `inventory.approval.rejection_status_map`, defaulting to
-  `draft`;
+  `draft` for every Document Type; a type may be mapped to `draft` or `cancelled`
+  only (other values fail validation and the callback). Approved by the product
+  owner 2026-12-25 (BLOCK-01);
 - `cancelled`: leave Core status unchanged.
 
 The approval resume path locks the Document row and checks posting completion

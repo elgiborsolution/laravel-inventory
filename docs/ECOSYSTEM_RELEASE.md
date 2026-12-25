@@ -104,9 +104,10 @@ DocumentTypeRegistry, AccountingBridge/AccountingJournalGateway and
 ApprovalBridge/ApprovalWorkflowGateway. Register host implementations through the
 container and supported registries, not by editing vendor code.
 
-`DocumentPosted` exists, but after-commit delivery guarantees remain an open Core
-acceptance item. An `events.after_commit` setting alone does not establish reliable
-delivery. Do not depend on unverified hooks for irreversible external side effects.
+`DocumentPosted` is dispatched once per posted document after the outer transaction
+commits and never for rolled-back or approval-paused documents (AC-22; README "Events").
+Delivery is in-process: a listener that fails after commit is not retried by Core, so
+queue irreversible external side effects from the listener.
 Retail settlement and Library expiry require host scheduling where applicable;
 use a shared lock backend for overlap prevention and idempotent job handlers.
 Scheduler/retry guarantees across hosts remain a release verification item.
@@ -233,7 +234,7 @@ DTO CostingResult dari receipt:
 | `receipt(currentQuantity,currentValue,quantity,unitCost)` | `(10,400000,10,50000)` | CostingResult sesuai driver; hasil contoh di atas untuk Moving Average. |
 | `issue(layers,quantity)` MovingAverage | `[['qty'=>20.0,'unit_cost'=>45000.0]], 5` | CostingResult quantity=5, unitCost=45000, amount=225000, allocations=[]. Input adalah active average layer. |
 | `issue` FIFO | `[['id'=>1,'qty'=>10.0,'unit_cost'=>40000.0],['id'=>2,'qty'=>10.0,'unit_cost'=>50000.0]], 15` | quantity=15, amount=650000, unitCost=650000/15; allocations berisi layer_id/qty/unit_cost (10 dari 1, 5 dari 2). |
-| `issue` WeightedAverage | `[['qty'=>10.0,'unit_cost'=>40000.0],['qty'=>10.0,'unit_cost'=>50000.0]], 5` | quantity=5, amount=225000, unitCost=45000, allocations=[]. Driver tersedia; posting Weighted Average masih TODO. |
+| `issue` WeightedAverage | `[['qty'=>10.0,'unit_cost'=>40000.0],['qty'=>10.0,'unit_cost'=>50000.0]], 5` | quantity=5, amount=225000, unitCost=45000, allocations=[]. Posting memakai `inventory.costing.weighted_average.basis` (`period`/`batch`). |
 
 Driver hanya menghitung, tidak menulis cost layer atau ledger. Qty tidak positif /
 ketersediaan tidak cukup dapat melempar exception. Jangan memanggil driver lalu

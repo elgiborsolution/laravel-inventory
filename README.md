@@ -202,6 +202,93 @@ additionalJournalLines: [
 ],
 ```
 
+## Costing, locks, reorder and queries
+
+- **Costing method** resolves per line: `inv_policy_overrides` row with
+  `policy_type = costing` and `value = {"method": ...}` for item+location, then
+  item, then location; then `inv_items.costing_method`; then
+  `inventory.costing.default_method`. Methods: `fifo`, `fefo`, `moving_average`
+  (recalculated on every receipt) and `weighted_average`
+  (`inventory.costing.weighted_average.basis`: `period` = opening balance before
+  the period plus receipts in the period up to the document date, period = the
+  organization's `inv_inventory_calendars` row else the calendar month; `batch` =
+  average of the open cost layers consumed; reversals and reversed documents are
+  not period receipts). Average methods never issue into negative stock. Unknown
+  methods are rejected. One cost pool uses one method: location (rack) overrides
+  require `inventory.costing.scope = rack` and are otherwise rejected at creation,
+  at posting and by `inventory:validate-config`.
+- **Reversal of average-costed documents** is accepted only while the document is
+  still the last movement in its cost pool; after a later movement post a
+  correcting adjustment instead. The check uses the method recorded on each ledger
+  row (`inv_stock_ledgers.costing_method`), not the item's current method.
+- **Locks and freezes:** `Inventory::lock($itemId, 'warehouse'|'rack', $scopeId, $qty)`
+  keeps that quantity out of outbound movements (and out of `availability()`);
+  `Inventory::freeze(?$itemId, $scopeType, $scopeId)` blocks every movement at the
+  scope except `stock_count`/`stock_opname`; `Inventory::unlock($id)` ends either
+  (idempotent; the row is kept as history). A warehouse-level line is checked
+  against locks on any rack of that warehouse.
+- **Reorder:** add `inv_reorder_rules` (item, warehouse, `reorder_point`) and
+  schedule `php artisan inventory:reorder:check` (use the scheduler's
+  `withoutOverlapping()`). At most one open notification exists per rule; it
+  resolves when available stock rises above the point. `Events\ReorderPointReached`
+  is dispatched after commit. Inventory never creates purchase documents.
+- **Queries:** `Inventory::availability()`, `stockCard()`, `movements($itemId,
+  $scopeType, $scopeId, $from, $to)` and `valuation($scopeType, $scopeId, ?$itemId)`.
+  Repository contracts `ItemRepository`, `LedgerRepository` (append-only) and
+  `ReservationRepository` can be rebound.
+- **Tracking** rules resolve from the item category's `policies.tracking`, overridden
+  key by key by the item's `tracking`. Certificates attach only to an existing
+  Batch or Serial.
+- **Bundle/Kit:** an item with `item_type = 'kit'` holds no stock; its bill lives in
+  `inv_kit_components`. Define it with `Inventory::defineKit($kitId, [['item_id' =>
+  $componentId, 'qty' => 2, 'uom_id' => $uomId], ...])` (qty per one kit base unit;
+  components must be stock items, qty > 0, no self or cyclic reference).
+  `Inventory::kitAvailability($kitId, $warehouseId)` returns whole kits: the minimum
+  over components of floor(available ÷ qty per kit), net of reservations and locks.
+  An outbound kit line (issue, sale, delivery) is expanded in the same transaction
+  into one component line per component (meta `_kit`), costed by each component's
+  own method; the kit line gets `_kit_cost` (sum of component costs) and no ledger or
+  Stock Card rows. If any component is short the whole posting rolls back.
+  `reverse()` reverses the component movements. `Inventory::reserveKit()` reserves
+  every component (`reserve()` rejects a kit); to fulfil, pass one
+  `ReservationConsumptionData` per component reservation with the kit's `lineNo`.
+  Receiving a kit is rejected unless `inventory.kits.explode_on_receipt` is `true`,
+  which receives the components and splits the kit cost by each component's
+  `cost_share` (default equal per component line; half-up rounding, remainder on
+  the last component). A kit bill cannot be changed while its components have open
+  reservations. Kit lines are not supported by `transfer()` or stock counts; components
+  that require batch/serial numbers cannot be issued through a kit.
+- **Transfers and destination references:** the transfer destination is a warehouse
+  only (`TransferData::$targetWarehouseId`); there is no polymorphic destination
+  reference. Link the business document (e.g. a transfer order) with
+  `source_type`/`source_id`.
+- **Trees:** creating or re-parenting an `Organization`/`StorageLocation` requires an
+  enabled level under an active parent of a higher level; disabling a level only
+  affects new nodes.
+
+### Events
+
+| Event | Dispatched |
+|---|---|
+| `Events\DocumentPosted` | Once per document reaching `posted` (post, approved resume, transfer, reversal), after the outer transaction commits; never for rolled-back or approval-paused documents. |
+| `Events\AccountingSyncFailed` | After commit, when the external journal call failed (the document stays posted). |
+| `Events\ReorderPointReached` | After commit, once per newly opened reorder notification. |
+
+### Retry and idempotency
+
+| Operation | Retry behaviour |
+|---|---|
+| `post()` | Idempotent per `(organization_id, source_type, external_id)`; a different payload with the same key is rejected. Without `externalId` every call creates a document. |
+| `transfer()` / `reverse()` | Idempotent per external ID (reversal default `reversal:{id}`); a document can be reversed once. |
+| `resumeApproved()` | Exactly once; duplicates return the posted document. |
+| `consume()` | Idempotent per `(reservation, idempotency key)`; a different payload is rejected. |
+| `syncAccounting()` | Idempotent per source document. |
+| `release($id)` | Full release (no quantity) is safe to retry: a second call is rejected because nothing remains. A partial `release($id, $qty)` is **not** idempotent. |
+| `reserve()`, `lock()`, `freeze()` | **Not** idempotent: a retry creates another row. After an unknown outcome look the row up (reservations by `source_type`/`source_id`) before retrying. |
+| `unlock()`, `inventory:reorder:check` | Idempotent. |
+
+All of these run in a database transaction with row locks; a failure leaves no partial effect.
+
 ## HTTP routes and permissions
 
 The package registers no HTTP routes; permission guards are therefore N/A. Host
@@ -210,7 +297,26 @@ applications that expose inventory endpoints must authorize them with
 
 ## Upgrading
 
-### Unreleased (3.0)
+### 3.1
+
+Run the new migrations. They add `inv_stock_locks.mode`, the reorder tables,
+composite batch/serial ownership foreign keys, and CHECK constraints (triggers on
+SQLite) for reservation totals and `scope_type` (`warehouse`/`rack`). Existing rows
+that violate them make the migration fail; fix them first.
+
+- Items resolving to `weighted_average` were silently costed as FIFO before; they
+  are now valued by Weighted Average. Unknown costing methods are now rejected.
+- Rows in `inv_stock_locks` (previously only reducing `availability()`) now block
+  outbound movement of the locked quantity.
+- Category `policies.tracking` now applies to its items.
+- Creating `Certificate`, `Organization` and `StorageLocation` models now validates
+  ownership and level configuration (see above).
+- New nullable `inv_stock_ledgers.costing_method` records the method that costed
+  each movement; older rows stay NULL.
+- New table `inv_kit_components` and `item_type = 'kit'` (see Bundle/Kit). The
+  package now requires `ext-bcmath`.
+
+### 3.0
 
 - **Laravel 11 support dropped** (every 11.x release is blocked by security
   advisories). Requires Laravel 12 or 13, PHP ^8.2.

@@ -36,7 +36,7 @@ final class TransferReversalService
 
     public function transfer(TransferData $data): Document
     {
-        $this->guard();
+        $this->guard(transfer: true);
         $this->validateKey($data->externalId);
         if ($data->lines === [] || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $data->trxDate)
             || date('Y-m-d', strtotime($data->trxDate)) !== $data->trxDate) {
@@ -55,6 +55,7 @@ final class TransferReversalService
 
         return DB::transaction(function () use ($data, $hash): Document {
             $this->lockItems(array_map(fn(LineData $line): int => $line->itemId, $data->lines));
+            app(StockLockService::class)->lockWarehouses([...array_map(fn(LineData $line): int => $line->warehouseId, $data->lines), $data->targetWarehouseId]);
             $existing = Document::query()->where('organization_id', $data->organizationId)
                 ->where('source_type', $data->sourceType)->where('external_id', $data->externalId)
                 ->lockForUpdate()->first();
@@ -95,8 +96,8 @@ final class TransferReversalService
                         'received_qty' => $qty, 'remaining_qty' => $qty, 'unit_cost' => $layer->unit_cost,
                         'received_at' => $data->trxDate, 'source_document_id' => $document->id,
                     ]);
-                    $this->entry($out, 'out', $qty, (float) $layer->unit_cost, (int) $layer->id);
-                    $this->entry($in, 'in', $qty, (float) $layer->unit_cost, (int) $target->id);
+                    $this->entry($out, 'out', $qty, (float) $layer->unit_cost, (int) $layer->id, method: 'fifo');
+                    $this->entry($in, 'in', $qty, (float) $layer->unit_cost, (int) $target->id, method: 'fifo');
                     $remaining = round($remaining - $qty, 6);
                 }
                 if ($remaining > 0.0000001) {
@@ -110,7 +111,7 @@ final class TransferReversalService
 
     public function reverse(ReversalRequest $request): Document
     {
-        $this->guard();
+        $this->guard(transfer: false);
         if (trim($request->reason) === '') {
             throw new \DomainException('Reversal requires a reason.');
         }
@@ -123,6 +124,7 @@ final class TransferReversalService
         return DB::transaction(function () use ($request, $key, $hash, $itemIds): Document {
             $this->lockItems($itemIds);
             $original = Document::query()->lockForUpdate()->findOrFail($request->documentId);
+            app(StockLockService::class)->lockWarehouses($original->lines()->pluck('warehouse_id')->all());
             $existing = Document::query()->where('reversal_of_id', $original->id)->lockForUpdate()->first();
             if ($existing !== null) {
                 return $this->retry($existing, $hash);
@@ -153,12 +155,13 @@ final class TransferReversalService
             if ($entries->isEmpty()) {
                 throw new \DomainException('Document has no stock effects to reverse.');
             }
+            $this->assertAveragePoolsUntouched($entries);
             // Validate every original layer before writing any inverse movement.
             foreach ($entries->groupBy('cost_layer_id') as $layerId => $effects) {
                 $layer = CostLayer::query()->lockForUpdate()->findOrFail($layerId);
                 $delta = $effects->sum(fn(StockLedger $entry): float => ($entry->direction === 'in' ? -1 : 1) * (float) $entry->qty);
                 $result = round((float) $layer->remaining_qty + $delta, 6);
-                if ($layer->is_negative || $layer->batch_id !== null || $result < 0 || $result > (float) $layer->received_qty
+                if ($layer->is_negative || $result < 0 || $result > (float) $layer->received_qty
                     || CostAdjustment::query()->where('negative_layer_id', $layerId)->orWhere('receipt_layer_id', $layerId)->exists()) {
                     throw new \DomainException('Original stock has been consumed or adjusted; reverse dependent movements first.');
                 }
@@ -166,8 +169,17 @@ final class TransferReversalService
                 $layer->save();
             }
             foreach (DocumentLine::query()->where('document_id', $original->id)->orderBy('line_no')->get() as $oldLine) {
-                if ($oldLine->meta !== null && $oldLine->meta !== []) {
+                $meta = (array) ($oldLine->meta ?? []);
+                if (array_diff(array_keys($meta), ['_kit', '_kit_cost']) !== []) {
                     throw new \DomainException('Reversal of custom line metadata is not supported.');
+                }
+                if (Item::query()->whereKey($oldLine->item_id)->value('item_type') === 'kit') {
+                    // The kit parent carries no stock: mirror it; its component lines reverse the movements.
+                    DocumentLine::create(array_merge($oldLine->only(['line_no', 'item_id', 'uom_id', 'warehouse_id', 'storage_location_id', 'qty', 'qty_bonus', 'meta']), [
+                        'document_id' => $document->id,
+                    ]));
+
+                    continue;
                 }
                 $line = $this->line($document, new LineData(
                     (int) $oldLine->item_id,
@@ -178,7 +190,10 @@ final class TransferReversalService
                     (float) $oldLine->qty_bonus,
                     batchId: $oldLine->batch_id,
                     serialId: $oldLine->serial_id,
-                ), (int) $oldLine->line_no);
+                ), (int) $oldLine->line_no, reversal: true);
+                if ($meta !== []) {
+                    $line->forceFill(['meta' => $meta])->save();
+                }
                 $effects = $entries->where('document_line_id', $oldLine->id);
                 $this->assertAvailable($line, (float) $effects->where('direction', 'in')->sum('qty'));
                 foreach ($effects as $entry) {
@@ -190,6 +205,7 @@ final class TransferReversalService
                         (int) $entry->cost_layer_id,
                         (float) $entry->qty_bonus,
                         (float) $entry->amount,
+                        $entry->costing_method,
                     );
                 }
             }
@@ -199,10 +215,45 @@ final class TransferReversalService
         }, 3);
     }
 
-    private function guard(): void
+    /**
+     * Average methods value every movement at the pool average, so re-posting an original amount after a
+     * later movement re-averaged the pool would misstate it (e.g. quantity 0 with a negative value).
+     * Such documents must be corrected by a new adjustment instead; FIFO/FEFO layers restore exactly.
+     * The method is the one recorded on the original ledger rows (not the item's current method). Rows
+     * from before 3.1.0 have none: they count as average unless every pool row since then carries its
+     * cost layer's unit cost, i.e. the pool was costed like FIFO.
+     *
+     * @param \Illuminate\Support\Collection<int, StockLedger> $entries
+     */
+    private function assertAveragePoolsUntouched(\Illuminate\Support\Collection $entries): void
     {
+        $rack = config('inventory.costing.scope') === 'rack';
+        foreach ($entries->groupBy(fn(StockLedger $entry): string => $entry->item_id . ':' . ($rack ? $entry->storage_location_id : $entry->warehouse_id)) as $pool) {
+            $first = $pool->first();
+            $methods = $pool->pluck('costing_method')->unique();
+            if ($methods->every(fn(?string $method): bool => $method !== null && ! in_array($method, ['moving_average', 'weighted_average'], true))) {
+                continue;
+            }
+            $poolRows = fn() => StockLedger::query()->where('inv_stock_ledgers.item_id', $first->item_id)
+                ->when($rack, fn($query) => $query->where('inv_stock_ledgers.storage_location_id', $first->storage_location_id), fn($query) => $query->where('inv_stock_ledgers.warehouse_id', $first->warehouse_id));
+            if (! $poolRows()->where('inv_stock_ledgers.id', '>', $pool->max('id'))->exists()) {
+                continue;
+            }
+            $legacyFifo = $methods->every(fn(?string $method): bool => $method === null || ! in_array($method, ['moving_average', 'weighted_average'], true))
+                && ! $poolRows()->where('inv_stock_ledgers.id', '>=', $pool->min('id'))
+                    ->join('inv_cost_layers', 'inv_cost_layers.id', '=', 'inv_stock_ledgers.cost_layer_id')
+                    ->whereRaw('ABS(inv_stock_ledgers.unit_cost - inv_cost_layers.unit_cost) > 0.000001')->exists();
+            if (! $legacyFifo) {
+                throw new \DomainException('Average-costed stock has moved since this document; post a correcting adjustment instead of a reversal.');
+            }
+        }
+    }
+
+    private function guard(bool $transfer): void
+    {
+        // Reversal restores the original layers, so it works at any costing scope; transfer creates warehouse layers.
         if (! config('inventory.policies.posting.enabled', true)
-            || config('inventory.costing.scope') !== 'warehouse'
+            || ($transfer && config('inventory.costing.scope') !== 'warehouse')
             || ! $this->accounting instanceof NullAccountingBridge || ! $this->approval instanceof NullApprovalBridge
             || config('inventory.accounting.enabled', false)) {
             throw new \DomainException('Standard transfer/reversal requires warehouse costing, enabled posting, and disabled bridges.');
@@ -239,11 +290,12 @@ final class TransferReversalService
         return $document->load('lines');
     }
 
-    private function line(Document $document, LineData $data, int $number): DocumentLine
+    /** A reversal line mirrors an already-validated original line (any costing method, UOM, location or tracking). */
+    private function line(Document $document, LineData $data, int $number, bool $reversal = false): DocumentLine
     {
         $item = Item::query()->findOrFail($data->itemId);
-        if (! $item->is_active || $item->item_type !== 'stock' || ! empty($item->tracking)
-            || ($item->costing_method ?? config('inventory.costing.default_method')) !== 'fifo'
+        if ($reversal ? $item->item_type !== 'stock' : ! $item->is_active || $item->item_type !== 'stock' || $item->trackingPolicy() !== []
+            || app(CostingMethodResolver::class)->resolve($item) !== 'fifo'
             || (int) $item->base_uom_id !== $data->uomId || $data->storageLocationId !== null
             || $data->batchId !== null || $data->serialId !== null) {
             throw new \DomainException('Operation supports active, untracked FIFO stock in base UOM at warehouse scope only.');
@@ -258,7 +310,8 @@ final class TransferReversalService
         $line = new DocumentLine([
             'document_id' => $document->id, 'line_no' => $number, 'item_id' => $data->itemId,
             'uom_id' => $data->uomId, 'warehouse_id' => $data->warehouseId,
-            'qty' => $data->qty, 'qty_bonus' => $data->qtyBonus,
+            'qty' => $data->qty, 'qty_bonus' => $data->qtyBonus, 'storage_location_id' => $data->storageLocationId,
+            'batch_id' => $data->batchId, 'serial_id' => $data->serialId,
         ]);
         if ($this->policies->resolve($line) !== null) {
             throw new \DomainException('Custom movement policies are not supported by standard transfer/reversal.');
@@ -275,19 +328,26 @@ final class TransferReversalService
         }
     }
 
-    private function entry(DocumentLine $line, string $direction, float $qty, float $cost, int $layerId, float $bonus = 0, ?float $amount = null): void
+    private function entry(DocumentLine $line, string $direction, float $qty, float $cost, int $layerId, float $bonus = 0, ?float $amount = null, ?string $method = null): void
     {
-        StockLedger::create([
+        // Per slice: earlier slices are already in the ledger, so this equals checking the line total.
+        app(StockLockService::class)->assertMovementAllowed(
+            $line,
+            $direction,
+            (string) Document::query()->whereKey($line->document_id)->value('document_type'),
+            $qty,
+        );
+        app(\ESolution\Inventory\Contracts\LedgerRepository::class)->append([
             'document_line_id' => $line->id, 'item_id' => $line->item_id, 'warehouse_id' => $line->warehouse_id,
-            'direction' => $direction, 'qty' => $qty, 'qty_bonus' => $bonus, 'unit_cost' => $cost,
-            'amount' => $amount ?? round($qty * $cost, 6), 'cost_layer_id' => $layerId,
+            'storage_location_id' => $line->storage_location_id, 'direction' => $direction, 'qty' => $qty, 'qty_bonus' => $bonus, 'unit_cost' => $cost,
+            'amount' => $amount ?? round($qty * $cost, 6), 'cost_layer_id' => $layerId, 'costing_method' => $method,
         ]);
     }
 
     private function finish(Document $document): Document
     {
         $this->workflow->transition($document, DocumentStatus::SUBMITTED);
-        foreach ($document->lines()->get() as $line) {
+        foreach ($document->lines()->whereIn('item_id', Item::query()->select('id')->where('item_type', 'stock'))->get() as $line) {
             $this->cards->refresh($line);
         }
         $this->workflow->transition($document, DocumentStatus::POSTED);

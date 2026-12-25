@@ -20,7 +20,7 @@ final class TrackingPolicy
         LineData $line,
         CarbonInterface $trxDate,
     ): void {
-        $tracking = (array) ($item->tracking ?? []);
+        $tracking = $item->trackingPolicy();
         if ($direction === 'in') {
             if (($tracking['serial_required_on_receipt'] ?? false) && $line->serialId === null) {
                 throw new \DomainException('Tracked Item receipt requires a serial.');
@@ -80,7 +80,7 @@ final class TrackingPolicy
      */
     public function prepareIssueLayers(Builder $query, Item $item, CarbonInterface $trxDate): Builder
     {
-        $tracking = (array) ($item->tracking ?? []);
+        $tracking = $item->trackingPolicy();
         $requiresBatch = (bool) ($tracking['batch_required_on_receipt'] ?? false);
         $requiresExpiry = (bool) ($tracking['expiry_required_on_receipt'] ?? false);
         $certificates = $this->requiredCertificates($tracking);

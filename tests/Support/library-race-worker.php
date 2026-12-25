@@ -7,6 +7,9 @@ final class LibraryRaceWorker extends \ESolution\Inventory\Tests\LibraryTestCase
     protected function defineEnvironment($app): void
     {
         parent::defineEnvironment($app);
+        if (getenv('INVENTORY_TEST_DATABASE')) {
+            return;
+        }
         $app['config']->set('database.connections.testing.database', getenv('LIBRARY_RACE_DB'));
         $app['config']->set('database.connections.testing.busy_timeout', 5000);
     }

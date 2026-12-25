@@ -75,12 +75,65 @@ jobs:
         run: composer analyse
 
   concurrency:
-    name: Concurrency (${{ matrix.driver }})
+    name: Full suite + concurrency (${{ matrix.driver }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
+          - driver: mysql
+            port: '3306'
+          - driver: pgsql
+            port: '5432'
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: inventory_test_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -proot" --health-interval=5s --health-timeout=5s --health-retries=20
+          --tmpfs /var/lib/mysql
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: root
+          POSTGRES_PASSWORD: root
+          POSTGRES_DB: inventory_test_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U root" --health-interval=5s --health-timeout=5s --health-retries=20
+          --tmpfs /var/lib/postgresql/data
+    env:
+      INVENTORY_TEST_DATABASE: inventory_test_ci
+      INVENTORY_TEST_DRIVER: ${{ matrix.driver }}
+      INVENTORY_TEST_HOST: 127.0.0.1
+      INVENTORY_TEST_PORT: ${{ matrix.port }}
+      INVENTORY_TEST_USER: root
+      INVENTORY_TEST_PASSWORD: root
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql, pdo_pgsql
+          coverage: none
+          tools: composer:v2
+      - run: composer update --prefer-dist --no-interaction --no-progress
+      # Full suite on a real database, including the multi-process race tests
+      # (each worker is a separate PHP process with its own connection).
+      - run: vendor/bin/pest
+
+  optional-packages:
+    name: Optional packages (real accounting + approval, ${{ matrix.driver }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: sqlite
+            port: ''
           - driver: mysql
             port: '3306'
           - driver: pgsql
@@ -104,7 +157,7 @@ jobs:
         options: >-
           --health-cmd="pg_isready -U root" --health-interval=5s --health-timeout=5s --health-retries=20
     env:
-      INVENTORY_TEST_DATABASE: inventory_test_ci
+      INVENTORY_TEST_DATABASE: ${{ matrix.driver != 'sqlite' && 'inventory_test_ci' || '' }}
       INVENTORY_TEST_DRIVER: ${{ matrix.driver }}
       INVENTORY_TEST_HOST: 127.0.0.1
       INVENTORY_TEST_PORT: ${{ matrix.port }}
@@ -118,12 +171,15 @@ jobs:
           extensions: pdo_mysql, pdo_pgsql
           coverage: none
           tools: composer:v2
-      - run: composer update --prefer-dist --no-interaction --no-progress
-      # Multi-process race tests: each worker is a separate PHP process with its own connection.
-      - run: >-
-          vendor/bin/pest tests/Feature/Phase1ConcurrencyTest.php tests/Feature/TransferConcurrencyTest.php
-          tests/Feature/PostingCorrectnessTest.php tests/Feature/Phase4SalesPurchasingIntegrationTest.php
-          tests/Feature/Phase2AccountingBridgeTest.php tests/Feature/AccountingCatalogTest.php
+      # The real optional packages are installed only in this job; other jobs keep testing them absent.
+      - name: Install the real optional packages
+        run: |
+          composer config repositories.approval vcs https://github.com/elgiborsolution/laravel-approval-flow
+          composer require --dev --no-update "elgibor-solution/laravel-accounting:^2.0" "e-solution/laravel-approval-flow:dev-main#b9a12b11b0fb9aaf6f0119e2b4718a84e3caeaef"
+          composer update --prefer-dist --no-interaction --no-progress
+      - name: Real-package bridge fixtures and approval concurrency
+        run: >-
+          vendor/bin/pest tests/Feature/RealOptionalPackagesTest.php tests/Feature/Phase3ApprovalConcurrencyTest.php
 
   style:
     name: Coding standard

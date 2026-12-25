@@ -40,14 +40,16 @@ it('prevents Core from importing vertical namespaces', function (): void {
     }
 });
 
-it('prevents Core migrations from owning vertical or external tables', function (): void {
+it('prevents Core migrations from owning or referencing vertical or external tables', function (): void {
     $forbiddenPrefixes = ['invr_', 'invw_', 'invm_', 'invh_', 'invf_', 'inva_', 'invp_', 'invat_', 'invl_', 'acc_', 'approval_'];
 
     foreach (inventoryPhpFiles(dirname(__DIR__, 2) . '/database/migrations') as $file) {
         $source = file_get_contents($file);
 
         foreach ($forbiddenPrefixes as $prefix) {
-            expect($source)->not->toContain("Schema::create('{$prefix}", "Core migration {$file} owns {$prefix} tables");
+            expect($source)->not->toContain("Schema::create('{$prefix}", "Core migration {$file} owns {$prefix} tables")
+                // Foreign keys (constrained()/on()) or any other table reference into a vertical/external table.
+                ->and($source)->not->toContain("'{$prefix}", "Core migration {$file} references {$prefix} tables");
         }
     }
 });
@@ -375,6 +377,30 @@ it('keeps the Project package dependent on Core only and inside its namespace an
         preg_match_all("/Schema::create\\('([^']+)'/", file_get_contents($file), $matches);
         foreach ($matches[1] as $table) {
             expect($table)->toStartWith('invp_');
+        }
+    }
+});
+
+it('keeps Core writes inside its own inv_ tables (external tables are read-only lookups)', function (): void {
+    $readers = [];
+    foreach (inventoryPhpFiles(dirname(__DIR__, 2) . '/src') as $file) {
+        $source = file_get_contents($file);
+        // Any query-builder table that is not a literal inv_ table (console table([...]) output excluded).
+        if (preg_match('/->table\((?!\'inv_|\[)/', $source) !== 1) {
+            continue;
+        }
+        $readers[] = basename($file);
+        foreach (['->insert(', '->insertGetId(', '->update(', '->upsert(', '->delete(', '->truncate('] as $write) {
+            expect($source)->not->toContain($write, "Core file {$file} writes a table it does not own");
+        }
+    }
+    expect($readers)->toEqualCanonicalizing(['AccountingCatalog.php', 'LaravelAccountingJournalGateway.php', 'ValidateApprovalCommand.php']);
+});
+
+it('leaves configuration depth to Core: no bundled package defines or overrides organization/storage levels', function (): void {
+    foreach (glob(dirname(__DIR__, 2) . '/packages/*', GLOB_ONLYDIR) as $package) {
+        foreach (array_merge(inventoryPhpFiles($package . '/src'), inventoryPhpFiles($package . '/config')) as $file) {
+            expect(file_get_contents($file))->not->toMatch('/(organization|storage)\.levels|[\'"]levels[\'"]\s*=>/', "{$file} redefines configuration depth");
         }
     }
 });
