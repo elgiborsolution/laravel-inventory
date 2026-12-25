@@ -138,6 +138,23 @@ test('AC3-06 rejected callback applies default and configured Core targets', fun
         ->and($cancelledDocument->approval_status)->toBe('rejected');
 });
 
+test('AC3-06 an invalid rejection target is rejected by config validation and at runtime', function (): void {
+    $config = config('inventory');
+    $config['approval']['rejection_status_map'] = ['purchase_receipt' => 'posted'];
+    expect(app(\ESolution\Inventory\Services\ConfigurationDepthResolver::class)->validate($config))
+        ->toContain('Approval rejection targets must be draft or cancelled.');
+
+    $gateway = bindApprovalStub();
+    $gateway->requireApproval();
+    config()->set('inventory.approval.rejection_status_map.purchase_receipt', 'posted');
+    $document = $this->postReceipt(externalId: 'AC3-06-INVALID');
+    $document->approval_status = 'rejected';
+
+    expect(fn() => $document->save())->toThrow(\ESolution\Inventory\Exceptions\ApprovalConfigurationException::class, 'Invalid rejection target')
+        ->and($document->fresh()->status)->toBe(DocumentStatus::WAITING_APPROVAL)
+        ->and(StockLedger::query()->count())->toBe(0);
+});
+
 test('AC3-07 external cancellation does not overwrite Core status', function (): void {
     $gateway = bindApprovalStub();
     $gateway->requireApproval();
