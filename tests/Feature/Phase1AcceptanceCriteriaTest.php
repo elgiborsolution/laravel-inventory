@@ -306,7 +306,31 @@ test('AC-13 certificates cannot attach without a valid tracking identity', funct
     $certificate($serial->getMorphClass(), $serial->id);
     expect(Certificate::query()->count())->toBe(2);
 });
-test('AC-14 reorder notification is deduplicated and creates no purchase document')->todo('Reorder notification service is not implemented.');
+test('AC-14 reorder notification is deduplicated and creates no purchase document', function (): void {
+    Illuminate\Support\Facades\Event::fake([ESolution\Inventory\Events\ReorderPointReached::class]);
+    $this->postReceipt(4, 10, externalId: 'AC14-GR');
+    ESolution\Inventory\Models\ReorderRule::create(['item_id' => 1, 'warehouse_id' => 1, 'reorder_point' => 5, 'reorder_qty' => 20]);
+    $documents = Document::query()->count();
+    $reorder = app(ESolution\Inventory\Services\ReorderService::class);
+
+    expect($reorder->check())->toHaveCount(1)
+        ->and($reorder->check())->toHaveCount(0);
+    $this->artisan('inventory:reorder:check')->expectsOutput('0 reorder notification(s) opened.')->assertSuccessful();
+    Illuminate\Support\Facades\Event::assertDispatchedTimes(ESolution\Inventory\Events\ReorderPointReached::class, 1);
+    expect(DB::table('inv_reorder_notifications')->count())->toBe(1)
+        ->and((float) DB::table('inv_reorder_notifications')->value('available_qty'))->toBe(4.0)
+        ->and(Document::query()->count())->toBe($documents);
+
+    // Recovery resolves the open notification; a later drop opens a new one.
+    $this->postReceipt(10, 10, externalId: 'AC14-GR-2');
+    expect($reorder->check())->toHaveCount(0)
+        ->and(DB::table('inv_reorder_notifications')->whereNotNull('resolved_at')->count())->toBe(1);
+    app(InventoryManager::class)->reserve(1, 10, 1, 'sales_order', 'AC14-SO');
+    expect($reorder->check())->toHaveCount(1)
+        ->and(DB::table('inv_reorder_notifications')->count())->toBe(2)
+        ->and(DB::table('inv_reorder_notifications')->whereNotNull('open_key')->count())->toBe(1);
+    Illuminate\Support\Facades\Event::assertDispatchedTimes(ESolution\Inventory\Events\ReorderPointReached::class, 2);
+});
 
 test('AC-15 negative stock requires history and settles at actual receipt cost', function (): void {
     expect(fn() => $this->postIssue(1, externalId: 'AC15-BLOCKED'))

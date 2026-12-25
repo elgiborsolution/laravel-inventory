@@ -148,6 +148,7 @@ final class InventoryServiceProvider extends ServiceProvider
             $this->commands([
                 ValidateAccountingCommand::class,
                 \ESolution\Inventory\Commands\SyncAccountingCommand::class,
+                \ESolution\Inventory\Commands\CheckReorderCommand::class,
                 ValidateApprovalCommand::class,
                 ValidateConfigurationCommand::class,
                 ListModulesCommand::class,
