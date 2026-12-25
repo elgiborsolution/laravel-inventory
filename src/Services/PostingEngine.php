@@ -47,6 +47,7 @@ final class PostingEngine
         private readonly MovementPolicyRegistry $movementPolicies,
         private readonly TrackingPolicy $tracking,
         private readonly CostingMethodResolver $costingMethods,
+        private readonly StockLockService $locks,
     ) {}
 
     public function post(DocumentData $data): Document
@@ -227,9 +228,12 @@ final class PostingEngine
                 $lineDirection = $this->prepareStockCount($line);
             }
             $movementPolicy?->validate($line, $lineDirection);
-            if (Item::query()->findOrFail($line->item_id)->item_type !== 'stock' || $lineDirection === 'none') {
+            $lineItem = Item::query()->findOrFail($line->item_id);
+            if ($lineItem->item_type !== 'stock' || $lineDirection === 'none') {
                 continue;
             }
+            $this->locks->assertMovementAllowed($line, $lineDirection, (string) $document->document_type,
+                $lineItem->toBaseQty((float) $line->qty + (float) $line->qty_bonus, (int) $line->uom_id));
             if ($lineDirection === 'in') {
                 $movementPolicy instanceof OwnershipNeutralMovementPolicy
                     ? $hasOwnershipNeutralReceipt = true

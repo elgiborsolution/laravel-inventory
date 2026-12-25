@@ -77,6 +77,7 @@ try {
 
             return (object) ['id' => (int) $first];
         })(),
+        'lock' => $manager->lock(1, 'warehouse', 1, (float) $second, $first),
         'sync' => (object) ['id' => $manager->syncAccounting((int) $first)],
         default => $manager->transfer(new TransferData(1, 2, '2026-09-30', $argv[2], [new LineData(1, 1, 1, 3)])),
     };

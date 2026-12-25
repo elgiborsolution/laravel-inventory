@@ -93,6 +93,8 @@ final class InventoryServiceProvider extends ServiceProvider
         $this->app->singleton(StockCardManager::class);
         $this->app->singleton(TrackingPolicy::class);
         $this->app->singleton(StockAvailabilityService::class);
+        $this->app->singleton(\ESolution\Inventory\Services\StockLockService::class);
+        $this->app->singleton(\ESolution\Inventory\Services\CostingMethodResolver::class);
         $this->app->singleton(ReservationService::class);
         $this->app->singleton(PostingEngine::class);
         $this->app->singleton(ResumeApprovedDocument::class);

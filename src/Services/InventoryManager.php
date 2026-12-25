@@ -8,6 +8,7 @@ use ESolution\Inventory\DTO\StockAvailability;
 use ESolution\Inventory\DTO\TransferData;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\Reservation;
+use ESolution\Inventory\Models\StockLock;
 
 final class InventoryManager
 {
@@ -64,6 +65,21 @@ final class InventoryManager
     public function stockCard(int $itemId, int $warehouseId, ?int $storageLocationId = null): array
     {
         return app(StockCardReport::class)->forItem($itemId, $warehouseId, $storageLocationId);
+    }
+
+    public function lock(int $itemId, string $scopeType, int $scopeId, float $qty, ?string $reason = null, ?\DateTimeInterface $expiresAt = null): StockLock
+    {
+        return app(StockLockService::class)->lock($itemId, $scopeType, $scopeId, $qty, $reason, $expiresAt);
+    }
+
+    public function freeze(?int $itemId, string $scopeType, int $scopeId, ?string $reason = null, ?\DateTimeInterface $expiresAt = null): StockLock
+    {
+        return app(StockLockService::class)->freeze($itemId, $scopeType, $scopeId, $reason, $expiresAt);
+    }
+
+    public function unlock(int $lockId): StockLock
+    {
+        return app(StockLockService::class)->unlock($lockId);
     }
 
     public function availability(int $itemId, int $warehouseId): StockAvailability

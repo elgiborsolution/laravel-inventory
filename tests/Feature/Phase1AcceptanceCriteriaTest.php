@@ -322,7 +322,55 @@ test('AC-15 negative stock requires history and settles at actual receipt cost',
         ->and((float) DB::table('inv_cost_adjustments')->value('amount_delta'))->toBe(4.0);
 });
 
-test('AC-16 locks and freeze prevent prohibited movement at scope')->todo('Stock-lock and freeze enforcement is not implemented.');
+test('AC-16 quantity locks keep locked stock out of outbound movement at warehouse and rack scope', function (): void {
+    DB::table('inv_storage_locations')->insert([
+        ['id' => 10, 'organization_id' => 1, 'type' => 'rack', 'code' => 'R-10', 'name' => 'R10', 'created_at' => now(), 'updated_at' => now()],
+        ['id' => 11, 'organization_id' => 1, 'type' => 'rack', 'code' => 'R-11', 'name' => 'R11', 'created_at' => now(), 'updated_at' => now()],
+    ]);
+    $manager = app(InventoryManager::class);
+    $this->postReceipt(5, 10, externalId: 'AC16-R10', locationId: 10);
+    $this->postReceipt(5, 10, externalId: 'AC16-R11', locationId: 11);
+
+    $lock = $manager->lock(1, 'rack', 10, 4, 'QC hold');
+    expect($manager->availability(1, 1)->availableQty())->toBe(6.0)
+        ->and(fn() => $this->postIssue(2, externalId: 'AC16-R10-OUT', locationId: 10))->toThrow(DomainException::class, 'locked stock')
+        ->and(fn() => $this->postIssue(7, externalId: 'AC16-WH-OUT'))->toThrow(DomainException::class, 'locked stock');
+    // Another rack, and the unlocked rack quantity, remain usable.
+    expect($this->postIssue(5, externalId: 'AC16-R11-OUT', locationId: 11)->status)->toBe(DocumentStatus::POSTED)
+        ->and($this->postIssue(1, externalId: 'AC16-R10-FREE', locationId: 10)->status)->toBe(DocumentStatus::POSTED);
+
+    $manager->unlock($lock->id);
+    $manager->unlock($lock->id); // idempotent
+    expect($this->postIssue(4, externalId: 'AC16-AFTER-UNLOCK', locationId: 10)->status)->toBe(DocumentStatus::POSTED)
+        ->and(fn() => $manager->lock(1, 'rack', 999, 1))->toThrow(Illuminate\Database\Eloquent\ModelNotFoundException::class)
+        ->and(fn() => $manager->lock(1, 'zone', 1, 1))->toThrow(DomainException::class, 'warehouse or rack')
+        ->and(fn() => $manager->lock(1, 'warehouse', 1, 0))->toThrow(DomainException::class, 'positive');
+});
+
+test('AC-16 freeze blocks every movement at its scope except stock counts', function (): void {
+    DB::table('inv_organizations')->insert(['id' => 2, 'type' => 'warehouse', 'code' => 'WH-02', 'name' => 'Branch', 'created_at' => now(), 'updated_at' => now()]);
+    $manager = app(InventoryManager::class);
+    $this->postReceipt(5, 10, externalId: 'AC16-F-GR');
+
+    $freeze = $manager->freeze(null, 'warehouse', 1, 'Count session');
+    expect(fn() => $this->postReceipt(1, 10, externalId: 'AC16-F-IN'))->toThrow(DomainException::class, 'frozen')
+        ->and(fn() => $this->postIssue(1, externalId: 'AC16-F-OUT'))->toThrow(DomainException::class, 'frozen')
+        ->and(fn() => $manager->transfer(new \ESolution\Inventory\DTO\TransferData(1, 2, '2026-08-31', 'AC16-F-TR', [new LineData(1, 1, 1, 1)])))
+        ->toThrow(DomainException::class, 'frozen');
+
+    // The count that the freeze protects can still post its variance.
+    $count = $manager->post(new DocumentData(type: 'stock_count', organizationId: 1, trxDate: '2026-08-31', externalId: 'AC16-F-COUNT',
+        lines: [new LineData(1, 1, 1, 4)]));
+    expect($count->status)->toBe(DocumentStatus::POSTED)
+        ->and($manager->availability(1, 1)->onHandQty)->toBe(4.0);
+
+    // Other warehouses are unaffected; an expired freeze no longer applies.
+    expect(app(InventoryManager::class)->post(new DocumentData(type: 'purchase_receipt', organizationId: 1, trxDate: '2026-08-31',
+        externalId: 'AC16-F-WH2', lines: [new LineData(1, 1, 2, 1, unitCost: 10)]))->status)->toBe(DocumentStatus::POSTED);
+    $manager->unlock($freeze->id);
+    $manager->freeze(1, 'warehouse', 1, 'Expired', now()->subMinute());
+    expect($this->postIssue(1, externalId: 'AC16-F-AFTER')->status)->toBe(DocumentStatus::POSTED);
+});
 
 test('AC-17 custom document types register without patching Core', function (): void {
     app(DocumentTypeRegistry::class)->register('custom_receipt', new DocumentTypeDefinition('in'));

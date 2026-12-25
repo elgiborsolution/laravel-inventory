@@ -111,3 +111,12 @@ test('two workers syncing one document to accounting create exactly one journal'
     expect(DB::table('test_journals')->count())->toBe(1)
         ->and($results[0]['id'])->toBe($results[1]['id']);
 });
+
+test('a concurrent stock lock and issue never leave locked quantity above on-hand', function (): void {
+    $results = concurrentStockOperations([['issue', 'GI-LOCK-RACE:3'], ['lock', 'QC-HOLD:3']]);
+
+    expect(count(array_filter($results, fn($result) => isset($result['id']))))->toBe(1)
+        ->and(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(1);
+    $availability = app(InventoryManager::class)->availability(1, 1);
+    expect($availability->onHandQty - $availability->lockedQty)->toBeGreaterThanOrEqual(0.0);
+});
