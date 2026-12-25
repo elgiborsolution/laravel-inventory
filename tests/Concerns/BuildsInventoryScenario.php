@@ -12,11 +12,7 @@ trait BuildsInventoryScenario
 {
     protected function installInventorySchema(): void
     {
-        if (getenv('INVENTORY_TEST_DATABASE')) {
-            // TestCase validates the dedicated database name before this destructive test reset.
-            $this->artisan('migrate:fresh', ['--database' => 'testing'])->assertSuccessful();
-        }
-        $this->artisan('migrate', ['--database' => 'testing'])->assertSuccessful();
+        $this->migrateTestDatabase();
 
         DB::table('inv_organizations')->insert([
             'id' => 1,
@@ -64,6 +60,23 @@ trait BuildsInventoryScenario
                 'updated_at' => now(),
             ],
         ]);
+    }
+
+    /** Fresh schema per test; real databases persist between tests, unlike in-memory SQLite. */
+    protected function migrateTestDatabase(): void
+    {
+        if (getenv('INVENTORY_TEST_DATABASE')) {
+            // TestCase validates the dedicated database name before this destructive test reset.
+            $this->artisan('migrate:fresh', ['--database' => 'testing'])->assertSuccessful();
+        }
+        $this->artisan('migrate', ['--database' => 'testing'])->assertSuccessful();
+
+        if (DB::connection('testing')->getDriverName() === 'pgsql') {
+            // Fixtures insert explicit small ids, which PostgreSQL sequences do not see; start them past those.
+            foreach (DB::connection('testing')->select("SELECT table_name FROM information_schema.columns WHERE table_schema = current_schema() AND column_name = 'id' AND column_default LIKE 'nextval%'") as $row) {
+                DB::connection('testing')->statement("SELECT setval(pg_get_serial_sequence(?, 'id'), 100000, false)", [$row->table_name]);
+            }
+        }
     }
 
     protected function postReceipt(

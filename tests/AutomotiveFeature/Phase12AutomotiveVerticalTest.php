@@ -76,7 +76,7 @@ test('AC12-05 report traces posted ledger quantity cost item and serial with sco
         ->and($report->query(1, vehicleType: 'different-type', vehicleId: 'VIN-1')->get())->toHaveCount(0)
         ->and($report->query(1, serialId: 99)->get())->toHaveCount(0);
     $query = $report->query(1, 'external-work-order', 'WO-1');
-    $plan = DB::select('EXPLAIN QUERY PLAN ' . $query->toSql(), $query->getBindings());
+    $plan = DB::select((DB::getDriverName() === 'sqlite' ? 'EXPLAIN QUERY PLAN ' : 'EXPLAIN ') . $query->toSql(), $query->getBindings());
     expect($plan)->not->toBeEmpty();
     // Readable evidence for the index decision; no production index is inferred from SQLite.
     fwrite(STDOUT, "\nAutomotive report plan: " . json_encode($plan) . "\n");

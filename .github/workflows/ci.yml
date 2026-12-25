@@ -75,7 +75,7 @@ jobs:
         run: composer analyse
 
   concurrency:
-    name: Concurrency (${{ matrix.driver }})
+    name: Full suite + concurrency (${{ matrix.driver }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -94,6 +94,7 @@ jobs:
         ports: ['3306:3306']
         options: >-
           --health-cmd="mysqladmin ping -proot" --health-interval=5s --health-timeout=5s --health-retries=20
+          --tmpfs /var/lib/mysql
       postgres:
         image: postgres:16
         env:
@@ -103,6 +104,7 @@ jobs:
         ports: ['5432:5432']
         options: >-
           --health-cmd="pg_isready -U root" --health-interval=5s --health-timeout=5s --health-retries=20
+          --tmpfs /var/lib/postgresql/data
     env:
       INVENTORY_TEST_DATABASE: inventory_test_ci
       INVENTORY_TEST_DRIVER: ${{ matrix.driver }}
@@ -119,11 +121,9 @@ jobs:
           coverage: none
           tools: composer:v2
       - run: composer update --prefer-dist --no-interaction --no-progress
-      # Multi-process race tests: each worker is a separate PHP process with its own connection.
-      - run: >-
-          vendor/bin/pest tests/Feature/Phase1ConcurrencyTest.php tests/Feature/TransferConcurrencyTest.php
-          tests/Feature/PostingCorrectnessTest.php tests/Feature/Phase4SalesPurchasingIntegrationTest.php
-          tests/Feature/Phase2AccountingBridgeTest.php tests/Feature/AccountingCatalogTest.php
+      # Full suite on a real database, including the multi-process race tests
+      # (each worker is a separate PHP process with its own connection).
+      - run: vendor/bin/pest
 
   optional-packages:
     name: Optional packages (real accounting + approval, ${{ matrix.driver }})

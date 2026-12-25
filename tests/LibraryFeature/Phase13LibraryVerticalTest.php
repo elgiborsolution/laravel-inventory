@@ -139,10 +139,14 @@ test('AC13-10 independent Library uses only Core with disabled bridges', functio
 
 function libraryRace(array $operations, string $time): array
 {
-    $database = tempnam(sys_get_temp_dir(), 'library-race-db-');
+    // SQLite workers race on a file copy; real databases are shared directly by the workers.
+    $realDatabase = (bool) getenv('INVENTORY_TEST_DATABASE');
+    $database = $realDatabase ? '' : tempnam(sys_get_temp_dir(), 'library-race-db-');
     $gate = tempnam(sys_get_temp_dir(), 'library-race-gate-');
     unlink($gate);
-    DB::statement('VACUUM INTO ?', [$database]);
+    if (! $realDatabase) {
+        DB::statement('VACUUM INTO ?', [$database]);
+    }
     $workers = [];
     try {
         foreach ($operations as $index => $operation) {
@@ -171,16 +175,18 @@ function libraryRace(array $operations, string $time): array
             $worker->wait();
             expect($worker->isSuccessful())->toBeTrue($worker->getOutput() . $worker->getErrorOutput());
         }
-        $pdo = new PDO('sqlite:' . $database);
+        $db = $realDatabase ? DB::connection() : DB::connectUsing('library-race', ['driver' => 'sqlite', 'database' => $database]);
         $counts = [];
         foreach (['invl_circulations', 'invl_active_allocations', 'inv_reservations', 'inv_stock_ledgers'] as $table) {
-            $counts[$table] = (int) $pdo->query('SELECT COUNT(*) FROM ' . $table)->fetchColumn();
+            $counts[$table] = $db->table($table)->count();
         }
-        $counts['active_reservations'] = (int) $pdo->query("SELECT COUNT(*) FROM inv_reservations WHERE status = 'active'")->fetchColumn();
-        $counts['ready_holds'] = (int) $pdo->query("SELECT COUNT(*) FROM invl_holds WHERE status = 'ready'")->fetchColumn();
-        $counts['expired_holds'] = (int) $pdo->query("SELECT COUNT(*) FROM invl_holds WHERE status = 'expired'")->fetchColumn();
+        $counts['active_reservations'] = $db->table('inv_reservations')->where('status', 'active')->count();
+        $counts['ready_holds'] = $db->table('invl_holds')->where('status', 'ready')->count();
+        $counts['expired_holds'] = $db->table('invl_holds')->where('status', 'expired')->count();
         $counts['outputs'] = array_map(fn($p) => $p->getOutput(), $workers);
-        $pdo = null;
+        if (! $realDatabase) {
+            DB::purge('library-race');
+        }
         return $counts;
     } finally {
         foreach ($workers as $index => $worker) {
@@ -195,7 +201,7 @@ function libraryRace(array $operations, string $time): array
         if (file_exists($gate)) {
             unlink($gate);
         }
-        if (file_exists($database)) {
+        if ($database !== '' && file_exists($database)) {
             unlink($database);
         }
     }

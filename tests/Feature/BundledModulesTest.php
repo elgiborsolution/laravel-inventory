@@ -17,6 +17,10 @@ final class BundledModulesTest extends TestCase
         mkdir($this->moduleConfigPath);
         mkdir($this->moduleConfigPath . '/cache');
         parent::setUp();
+        if (getenv('INVENTORY_TEST_DATABASE')) {
+            // These scenarios start from an empty database; real databases persist between tests.
+            $this->artisan('db:wipe')->assertSuccessful();
+        }
     }
 
     protected function resolveApplication()

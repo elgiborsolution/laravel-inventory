@@ -13,7 +13,7 @@ use ESolution\Inventory\Tests\Fakes\FakeApprovalWorkflowGateway;
 use Illuminate\Support\Facades\DB;
 
 beforeEach(function (): void {
-    $this->artisan('migrate', ['--database' => 'testing'])->assertSuccessful();
+    $this->migrateTestDatabase();
 
     DB::table('inv_organizations')->insert([
         'id' => 1,
