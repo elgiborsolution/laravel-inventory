@@ -232,6 +232,27 @@ additionalJournalLines: [
 - **Tracking** rules resolve from the item category's `policies.tracking`, overridden
   key by key by the item's `tracking`. Certificates attach only to an existing
   Batch or Serial.
+- **Bundle/Kit:** an item with `item_type = 'kit'` holds no stock; its bill lives in
+  `inv_kit_components`. Define it with `Inventory::defineKit($kitId, [['item_id' =>
+  $componentId, 'qty' => 2, 'uom_id' => $uomId], ...])` (qty per one kit base unit;
+  components must be stock items, qty > 0, no self or cyclic reference).
+  `Inventory::kitAvailability($kitId, $warehouseId)` returns whole kits: the minimum
+  over components of floor(available ÷ qty per kit), net of reservations and locks.
+  An outbound kit line (issue, sale, delivery) is expanded in the same transaction
+  into one component line per component (meta `_kit`), costed by each component's
+  own method; the kit line gets `_kit_cost` (sum of component costs) and no ledger or
+  Stock Card rows. If any component is short the whole posting rolls back.
+  `reverse()` reverses the component movements. `Inventory::reserveKit()` reserves
+  every component (`reserve()` rejects a kit); to fulfil, pass one
+  `ReservationConsumptionData` per component reservation with the kit's `lineNo`.
+  Receiving a kit is rejected unless `inventory.kits.explode_on_receipt` is `true`,
+  which receives the components and splits the kit cost evenly per component base
+  unit. Kit lines are not supported by `transfer()` or stock counts; components
+  that require batch/serial numbers cannot be issued through a kit.
+- **Transfers and destination references:** the transfer destination is a warehouse
+  only (`TransferData::$targetWarehouseId`); there is no polymorphic destination
+  reference. Link the business document (e.g. a transfer order) with
+  `source_type`/`source_id`.
 - **Trees:** creating or re-parenting an `Organization`/`StorageLocation` requires an
   enabled level under an active parent of a higher level; disabling a level only
   affects new nodes.
@@ -281,6 +302,8 @@ that violate them make the migration fail; fix them first.
 - Category `policies.tracking` now applies to its items.
 - Creating `Certificate`, `Organization` and `StorageLocation` models now validates
   ownership and level configuration (see above).
+- New table `inv_kit_components` and `item_type = 'kit'` (see Bundle/Kit). The
+  package now requires `ext-bcmath`.
 
 ### 3.0
 

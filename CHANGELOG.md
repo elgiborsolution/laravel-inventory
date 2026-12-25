@@ -7,8 +7,8 @@ All notable changes to this project are documented here. The format follows
 
 Release-gate pass for the Core scope (Phases 0–4). Every checked item in
 `IMPLEMENTATION_TODO.md` now cites its code and test; vertical phases are deferred
-to the vertical packages (`- [~]`). `composer release:preflight` still reports the
-open product decisions listed under "Known open items".
+to the vertical packages (`- [~]`). Product decisions of 2026-12-25 are recorded
+in the checklist (see "Decisions"); `composer release:preflight` is clear.
 
 ### Added
 - Weighted Average posting: `inventory.costing.weighted_average.basis` = `period`
@@ -24,6 +24,12 @@ open product decisions listed under "Known open items".
 - Category `policies.tracking` defaults for item tracking.
 - Database constraints: batch/serial ownership composite foreign keys, reservation
   totals CHECK, `scope_type` CHECK (`warehouse`/`rack`); triggers on SQLite.
+- Bundle/Kit (FR-07): `item_type = 'kit'` with `inv_kit_components`;
+  `Inventory::defineKit()`, `kitAvailability()`, `reserveKit()`; kit issues expand
+  into component movements in the same transaction (each component's own costing,
+  kit cost = sum, no kit ledger/Stock Card rows) and reverse by component; kit
+  receipts are rejected unless `inventory.kits.explode_on_receipt` is enabled.
+  Requires `ext-bcmath`.
 - Tests: full suite on MySQL 8.4 and PostgreSQL 16 in CI, real
   `elgibor-solution/laravel-accounting` and `e-solution/laravel-approval-flow`
   fixtures ("Optional packages" job), parallel approval submit/callback,
@@ -42,12 +48,14 @@ open product decisions listed under "Known open items".
 - See README "Upgrading 3.1" before migrating: new constraints fail on existing
   invalid rows.
 
-### Known open items
-- BLOCK-01: per-Document-Type approval rejection target needs product sign-off.
-- Post-commit accounting (3.0.0) differs from PRD posting order / AC-20 wording;
-  needs a PRD amendment.
-- BLOCK-05 (destination polymorphic reference) and BLOCK-07 (Bundle/Kit) are
-  undecided; neither feature is implemented.
+### Decisions (approved by product owner 2026-12-25)
+- Accounting: keep the post-commit journal with recorded failure and idempotent
+  retry (`inventory:accounting:sync`); AC-20 and the posting order are reworded.
+- BLOCK-01: approval rejection returns every type to Draft by default; override per
+  type with `inventory.approval.rejection_status_map` (draft or cancelled).
+- BLOCK-05: transfer destination is a warehouse only; link documents via
+  `source_type`/`source_id`.
+- BLOCK-07: Bundle/Kit built in this release (see Added).
 
 ## [3.0.0] - 2026-12-25
 

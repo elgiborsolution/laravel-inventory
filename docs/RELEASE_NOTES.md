@@ -7,7 +7,8 @@ the Core-side halves of cross-package rules. Vertical phases (5–13) and
 cross-vertical items (e.g. ACG-08) are deferred to the separately distributed
 `laravel-inventory-*` packages, which do not exist as repositories yet; they are
 marked `- [~]` with a reason. The bundled modules under `packages/` keep their
-tests here. See CHANGELOG 3.1.0 for changes and the remaining open decisions.
+tests here. Bundle/Kit (FR-07) is included. See CHANGELOG 3.1.0 for changes and
+the product decisions of 2026-12-25.
 
 # Earlier baseline notes
 
@@ -47,11 +48,11 @@ tests here. See CHANGELOG 3.1.0 for changes and the remaining open decisions.
 ## Known release blockers
 
 The authoritative register is [IMPLEMENTATION_TODO](../IMPLEMENTATION_TODO.md).
-RELEASE-GATE remains open on the product decisions listed in CHANGELOG 3.1.0
-(BLOCK-01, the post-commit accounting amendment, BLOCK-05, BLOCK-07).
+For 3.1.0 the Core RELEASE-GATE is clear: BLOCK-01, BLOCK-05, BLOCK-07 and the
+post-commit accounting amendment were decided on 2026-12-25 (CHANGELOG 3.1.0).
 
 External Accounting service coverage for Manufacturing, Food and Automotive,
-Approval rejection decisions, real bridge combinations, database/version matrices,
+Real bridge combinations, database/version matrices,
 performance evidence and full security review remain prerequisites where enabled.
 Fail-closed domain modules must stay fail-closed until prerequisites are verified.
 Fresh installs only; there is no legacy production migration tool or built-in UI.
