@@ -1,4 +1,15 @@
-# Unreleased baseline
+# Release notes
+
+## 3.1.0 — Core release gate
+
+Scope decision: the Core release covers Phases 0–4 of `IMPLEMENTATION_TODO.md` and
+the Core-side halves of cross-package rules. Vertical phases (5–13) and
+cross-vertical items (e.g. ACG-08) are deferred to the separately distributed
+`laravel-inventory-*` packages, which do not exist as repositories yet; they are
+marked `- [~]` with a reason. The bundled modules under `packages/` keep their
+tests here. See CHANGELOG 3.1.0 for changes and the remaining open decisions.
+
+# Earlier baseline notes
 
 ## Tenda integration prerequisites
 
@@ -36,8 +47,8 @@
 ## Known release blockers
 
 The authoritative register is [IMPLEMENTATION_TODO](../IMPLEMENTATION_TODO.md).
-Phase 14 is not complete and RELEASE-GATE remains open. Existing Core TODO tests
-include broader real database races, constraints, and Weighted Average posting. Passing implemented tests does not close TODOs.
+RELEASE-GATE remains open on the product decisions listed in CHANGELOG 3.1.0
+(BLOCK-01, the post-commit accounting amendment, BLOCK-05, BLOCK-07).
 
 External Accounting service coverage for Manufacturing, Food and Automotive,
 Approval rejection decisions, real bridge combinations, database/version matrices,

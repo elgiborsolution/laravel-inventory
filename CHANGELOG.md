@@ -3,6 +3,52 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.1.0] - 2026-12-25
+
+Release-gate pass for the Core scope (Phases 0–4). Every checked item in
+`IMPLEMENTATION_TODO.md` now cites its code and test; vertical phases are deferred
+to the vertical packages (`- [~]`). `composer release:preflight` still reports the
+open product decisions listed under "Known open items".
+
+### Added
+- Weighted Average posting: `inventory.costing.weighted_average.basis` = `period`
+  (inventory calendar period, else calendar month) or `batch` (open cost layers).
+- Costing-method precedence: `costing` policy override for item+location, item,
+  location, then `inv_items.costing_method`, then the config default.
+- Stock locks and freezes are enforced at warehouse/rack scope:
+  `Inventory::lock()`, `freeze()`, `unlock()`; migration adds `inv_stock_locks.mode`.
+- Deduplicated reorder notifications: `inv_reorder_rules`, `inv_reorder_notifications`,
+  `inventory:reorder:check`, `Events\ReorderPointReached` (after commit).
+- `ItemRepository`, append-only `LedgerRepository`, `ReservationRepository` contracts;
+  `Inventory::movements()` and `Inventory::valuation()` scoped queries.
+- Category `policies.tracking` defaults for item tracking.
+- Database constraints: batch/serial ownership composite foreign keys, reservation
+  totals CHECK, `scope_type` CHECK (`warehouse`/`rack`); triggers on SQLite.
+- Tests: full suite on MySQL 8.4 and PostgreSQL 16 in CI, real
+  `elgibor-solution/laravel-accounting` and `e-solution/laravel-approval-flow`
+  fixtures ("Optional packages" job), parallel approval submit/callback,
+  reservation, and lock races.
+
+### Fixed
+- Items configured for `weighted_average` were silently costed as FIFO.
+- Stock locks only reduced reported availability and never blocked a movement.
+- Certificates could reference anything; they now require an existing Batch or Serial.
+- Organization/storage nodes are validated against enabled levels and parent order.
+- MySQL rollback of the unique reversal index migration failed (error 1553).
+- Reversal now also supports rack scope, average costing and batch/serial lines.
+
+### Changed
+- Unknown costing methods are rejected instead of falling back to FIFO.
+- See README "Upgrading 3.1" before migrating: new constraints fail on existing
+  invalid rows.
+
+### Known open items
+- BLOCK-01: per-Document-Type approval rejection target needs product sign-off.
+- Post-commit accounting (3.0.0) differs from PRD posting order / AC-20 wording;
+  needs a PRD amendment.
+- BLOCK-05 (destination polymorphic reference) and BLOCK-07 (Bundle/Kit) are
+  undecided; neither feature is implemented.
+
 ## [3.0.0] - 2026-12-25
 
 ### Fixed

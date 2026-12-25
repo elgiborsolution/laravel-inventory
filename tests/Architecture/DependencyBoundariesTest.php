@@ -380,3 +380,27 @@ it('keeps the Project package dependent on Core only and inside its namespace an
         }
     }
 });
+
+it('keeps Core writes inside its own inv_ tables (external tables are read-only lookups)', function (): void {
+    $readers = [];
+    foreach (inventoryPhpFiles(dirname(__DIR__, 2) . '/src') as $file) {
+        $source = file_get_contents($file);
+        // Any query-builder table that is not a literal inv_ table (console table([...]) output excluded).
+        if (preg_match('/->table\((?!\'inv_|\[)/', $source) !== 1) {
+            continue;
+        }
+        $readers[] = basename($file);
+        foreach (['->insert(', '->insertGetId(', '->update(', '->upsert(', '->delete(', '->truncate('] as $write) {
+            expect($source)->not->toContain($write, "Core file {$file} writes a table it does not own");
+        }
+    }
+    expect($readers)->toEqualCanonicalizing(['AccountingCatalog.php', 'LaravelAccountingJournalGateway.php', 'ValidateApprovalCommand.php']);
+});
+
+it('leaves configuration depth to Core: no bundled package defines or overrides organization/storage levels', function (): void {
+    foreach (glob(dirname(__DIR__, 2) . '/packages/*', GLOB_ONLYDIR) as $package) {
+        foreach (array_merge(inventoryPhpFiles($package . '/src'), inventoryPhpFiles($package . '/config')) as $file) {
+            expect(file_get_contents($file))->not->toMatch('/(organization|storage)\.levels|[\'"]levels[\'"]\s*=>/', "{$file} redefines configuration depth");
+        }
+    }
+});
