@@ -166,8 +166,17 @@ final class TransferReversalService
                 $layer->save();
             }
             foreach (DocumentLine::query()->where('document_id', $original->id)->orderBy('line_no')->get() as $oldLine) {
-                if ($oldLine->meta !== null && $oldLine->meta !== []) {
+                $meta = (array) ($oldLine->meta ?? []);
+                if (array_diff(array_keys($meta), ['_kit', '_kit_cost']) !== []) {
                     throw new \DomainException('Reversal of custom line metadata is not supported.');
+                }
+                if (Item::query()->whereKey($oldLine->item_id)->value('item_type') === 'kit') {
+                    // The kit parent carries no stock: mirror it; its component lines reverse the movements.
+                    DocumentLine::create(array_merge($oldLine->only(['line_no', 'item_id', 'uom_id', 'warehouse_id', 'storage_location_id', 'qty', 'qty_bonus', 'meta']), [
+                        'document_id' => $document->id,
+                    ]));
+
+                    continue;
                 }
                 $line = $this->line($document, new LineData(
                     (int) $oldLine->item_id,
@@ -179,6 +188,9 @@ final class TransferReversalService
                     batchId: $oldLine->batch_id,
                     serialId: $oldLine->serial_id,
                 ), (int) $oldLine->line_no, reversal: true);
+                if ($meta !== []) {
+                    $line->forceFill(['meta' => $meta])->save();
+                }
                 $effects = $entries->where('document_line_id', $oldLine->id);
                 $this->assertAvailable($line, (float) $effects->where('direction', 'in')->sum('qty'));
                 foreach ($effects as $entry) {
@@ -297,7 +309,7 @@ final class TransferReversalService
     private function finish(Document $document): Document
     {
         $this->workflow->transition($document, DocumentStatus::SUBMITTED);
-        foreach ($document->lines()->get() as $line) {
+        foreach ($document->lines()->whereIn('item_id', Item::query()->select('id')->where('item_type', 'stock'))->get() as $line) {
             $this->cards->refresh($line);
         }
         $this->workflow->transition($document, DocumentStatus::POSTED);

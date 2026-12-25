@@ -27,6 +27,9 @@ use Illuminate\Support\Facades\Facade;
  * @method static StockLock lock(int $itemId, string $scopeType, int $scopeId, float $qty, ?string $reason = null, ?\DateTimeInterface $expiresAt = null)
  * @method static StockLock freeze(?int $itemId, string $scopeType, int $scopeId, ?string $reason = null, ?\DateTimeInterface $expiresAt = null)
  * @method static StockLock unlock(int $lockId)
+ * @method static array reserveKit(int $kitItemId, float $kitQty, int $warehouseId, string $sourceType, string $sourceId)
+ * @method static void defineKit(int $kitItemId, array $components)
+ * @method static int kitAvailability(int $kitItemId, int $warehouseId)
  */
 final class Inventory extends Facade
 {

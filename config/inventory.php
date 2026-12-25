@@ -7,6 +7,8 @@ return [
     // weighted_average.basis: "period" (inventory calendar period, else calendar month) or "batch" (open layers).
     'costing' => ['default_method' => 'fifo', 'scope' => 'warehouse', 'negative_stock_cost' => 'last_known', 'weighted_average' => ['basis' => 'period']],
     'inventory_model' => ['default' => 'standard'],
+    // Bundle/Kit (item_type "kit"): receiving a kit explodes it into component receipts only when enabled.
+    'kits' => ['explode_on_receipt' => false],
     'idempotency' => ['mode' => 'return_existing'],
     'policies' => [
         'posting' => ['enabled' => true],

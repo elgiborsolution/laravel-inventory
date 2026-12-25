@@ -52,6 +52,23 @@ final class InventoryManager
         return $this->reservations->reserve($itemId, $qty, $warehouseId, $sourceType, $sourceId);
     }
 
+    /** @return list<Reservation> one reservation per kit component */
+    public function reserveKit(int $kitItemId, float $kitQty, int $warehouseId, string $sourceType, string $sourceId): array
+    {
+        return app(KitService::class)->reserve($kitItemId, $kitQty, $warehouseId, $sourceType, $sourceId);
+    }
+
+    /** @param list<array{item_id: int, qty: float|int|string, uom_id: int}> $components */
+    public function defineKit(int $kitItemId, array $components): void
+    {
+        app(KitService::class)->define($kitItemId, $components);
+    }
+
+    public function kitAvailability(int $kitItemId, int $warehouseId): int
+    {
+        return app(KitService::class)->availability($kitItemId, $warehouseId);
+    }
+
     public function release(int $id, ?float $qty = null): Reservation
     {
         return $this->reservations->release($id, $qty);

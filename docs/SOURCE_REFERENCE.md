@@ -20,6 +20,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [2026_12_25_000009_add_mode_to_inv_stock_locks.php](../database/migrations/2026_12_25_000009_add_mode_to_inv_stock_locks.php): inv_stock_locks
 - [2026_12_25_000010_create_inv_reorder_tables.php](../database/migrations/2026_12_25_000010_create_inv_reorder_tables.php): inv_reorder_rules, inv_reorder_notifications
 - [2026_12_25_000011_add_inventory_integrity_constraints.php](../database/migrations/2026_12_25_000011_add_inventory_integrity_constraints.php): inv_batches, inv_serials, inv_document_lines, inv_cost_layers
+- [2026_12_25_000012_create_inv_kit_components.php](../database/migrations/2026_12_25_000012_create_inv_kit_components.php): inv_kit_components
 
 ### Services and contracts
 
@@ -41,6 +42,9 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `reverse(ESolution\Inventory\DTO\ReversalRequest $request): ESolution\Inventory\Models\Document`
   - `resumeApproved(int $documentId): ESolution\Inventory\Models\Document`
   - `reserve(int $itemId, float $qty, int $warehouseId, string $sourceType, string $sourceId): ESolution\Inventory\Models\Reservation`
+  - `reserveKit(int $kitItemId, float $kitQty, int $warehouseId, string $sourceType, string $sourceId): array`
+  - `defineKit(int $kitItemId, array $components): void`
+  - `kitAvailability(int $kitItemId, int $warehouseId): int`
   - `release(int $id, ?float $qty [optional]): ESolution\Inventory\Models\Reservation`
   - `consume(int $id, float $qty, string $key, ?int $lineId [optional]): ESolution\Inventory\Models\Reservation`
   - `stockCard(int $itemId, int $warehouseId, ?int $storageLocationId [optional]): array`
@@ -50,6 +54,16 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `freeze(?int $itemId, string $scopeType, int $scopeId, ?string $reason [optional], ?DateTimeInterface $expiresAt [optional]): ESolution\Inventory\Models\StockLock`
   - `unlock(int $lockId): ESolution\Inventory\Models\StockLock`
   - `availability(int $itemId, int $warehouseId): ESolution\Inventory\DTO\StockAvailability`
+- [ESolution\Inventory\Services\KitService](../src/Services/KitService.php)
+  - `define(int $kitItemId, array $components): void`
+  - `isKit(int $itemId): bool`
+  - `components(int $kitItemId): array`
+  - `lockItems(array $itemIds, array $lockIds): void`
+  - `lockIds(array $itemIds): array`
+  - `availability(int $kitItemId, int $warehouseId): int`
+  - `componentQty(string $perKit, float $kitBaseQty): float`
+  - `reserve(int $kitItemId, float $kitQty, int $warehouseId, string $sourceType, string $sourceId): array`
+  - `decimal(string|int|float $value): string`
 - [ESolution\Inventory\Services\MovementPolicyManager](../src/Services/MovementPolicyManager.php)
   - `register(string $inventoryModel, string $policyClass): void`
   - `resolve(ESolution\Inventory\Models\DocumentLine $line): ?ESolution\Inventory\Contracts\MovementPolicy`

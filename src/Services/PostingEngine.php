@@ -50,15 +50,18 @@ final class PostingEngine
         private readonly CostingMethodResolver $costingMethods,
         private readonly StockLockService $locks,
         private readonly LedgerRepository $ledger,
+        private readonly KitService $kits,
     ) {}
 
     public function post(DocumentData $data): Document
     {
         $hash = $this->payloadHash($data);
+        $itemIds = array_map(fn(LineData $line): int => $line->itemId, $data->lines);
+        $lockIds = $this->kits->lockIds($itemIds);
 
-        return DB::transaction(function () use ($data, $hash): Document {
-            Item::query()->whereIn('id', array_map(fn(LineData $line): int => $line->itemId, $data->lines))
-                ->orderBy('id')->lockForUpdate()->get();
+        return DB::transaction(function () use ($data, $hash, $itemIds, $lockIds): Document {
+            // Kit components lock with the line items in one id order; the locking read must come first.
+            $this->kits->lockItems($itemIds, $lockIds);
             $existing = $this->findIdempotentDocument($data);
             if ($existing !== null) {
                 if (! hash_equals((string) $existing->idempotency_hash, $hash)) {
@@ -125,9 +128,11 @@ final class PostingEngine
                     }
                 }
             }
+            $lines = [];
             foreach ($data->lines as $index => $lineData) {
-                $this->createAndValidateLine($document, $lineData, $index + 1, $definition->direction);
+                $lines[] = $this->createAndValidateLine($document, $lineData, $index + 1, $definition->direction);
             }
+            $this->expandKits($document, $lines, count($lines) + 1, $definition->direction);
 
             if ($document->lines()->count() === 0) {
                 throw new \DomainException('An inventory document must contain at least one line.');
@@ -262,6 +267,7 @@ final class PostingEngine
         foreach ($stockLines as $line) {
             $this->stockCards->refresh($line);
         }
+        $this->recordKitCosts($document);
 
         $meta = $document->meta ?? [];
         $meta['_accounting_context']['skip'] = $hasOwnershipNeutralReceipt;
@@ -378,7 +384,7 @@ final class PostingEngine
             throw new \DomainException('Stock count requires untracked stock in base UOM without bonus or transaction pricing.');
         }
         $meta = $data->meta;
-        if (isset($meta['_inventory_pricing']) || isset($meta['_stock_count'])) {
+        if (isset($meta['_inventory_pricing']) || isset($meta['_stock_count']) || isset($meta['_kit']) || isset($meta['_kit_cost'])) {
             throw new \DomainException('Reserved inventory metadata cannot be supplied by callers.');
         }
         $unitCost = $data->unitCost;
@@ -402,11 +408,19 @@ final class PostingEngine
         if ($unitCost !== null && (! is_finite($unitCost) || $unitCost < 0)) {
             throw new \DomainException('Unit cost must be finite and non-negative.');
         }
-        if ($direction === 'in' && $item->item_type === 'stock' && ($unitCost === null || $unitCost < 0)) {
+        if ($item->item_type === 'kit') {
+            if ($direction === 'in' && ! (bool) config('inventory.kits.explode_on_receipt', false)) {
+                throw new \DomainException("Line {$lineNo}: receiving a kit is disabled; receive its components or enable inventory.kits.explode_on_receipt.");
+            }
+            if ($data->batchId !== null || $data->serialId !== null) {
+                throw new \DomainException("Line {$lineNo}: a kit line cannot carry a batch or serial.");
+            }
+        }
+        if ($direction === 'in' && in_array($item->item_type, ['stock', 'kit'], true) && ($unitCost === null || $unitCost < 0)) {
             throw new \DomainException("Line {$lineNo}: inbound stock requires a non-negative unit cost.");
         }
 
-        if ($item->item_type === 'stock') {
+        if (in_array($item->item_type, ['stock', 'kit'], true)) {
             $item->baseUnitsPer($data->uomId);
         }
         if ($data->uomId !== (int) $item->base_uom_id
@@ -489,15 +503,88 @@ final class PostingEngine
     private function consumeLinkedReservations(Document $document): void
     {
         foreach ((array) ($document->meta['_reservation_consumptions'] ?? []) as $consumption) {
-            $line = $document->lines()
+            $line = DocumentLine::query()->where('document_id', $document->getKey())
                 ->where('line_no', (int) ($consumption['lineNo'] ?? 0))
                 ->firstOrFail();
+            if ($this->kits->isKit((int) $line->item_id)) {
+                // A kit reservation is held on its components: consume against the matching component line.
+                $itemId = (int) Reservation::query()->whereKey((int) ($consumption['reservationId'] ?? 0))->value('item_id');
+                $parentLineNo = (int) $line->line_no;
+                $line = DocumentLine::query()->where('document_id', $document->getKey())->where('item_id', $itemId)->get()
+                    ->first(fn(DocumentLine $component): bool => (int) ($component->meta['_kit']['parent_line_no'] ?? 0) === $parentLineNo)
+                    ?? throw new \DomainException('Reservation item is not a component of the referenced kit line.');
+            }
             $this->reservations->consume(
                 (int) ($consumption['reservationId'] ?? 0),
                 (float) ($consumption['qty'] ?? 0),
                 (string) ($consumption['idempotencyKey'] ?? ''),
                 (int) $line->getKey(),
             );
+        }
+    }
+
+    /**
+     * Append one component line per kit line: component base qty = kit base qty x qty per kit.
+     * The kit parent line stays non-stocked (no ledger, no Stock Card); components post with their own costing.
+     *
+     * @param list<DocumentLine> $lines
+     */
+    private function expandKits(Document $document, array $lines, int $nextLineNo, string $direction): void
+    {
+        foreach ($lines as $parent) {
+            if (! $this->kits->isKit((int) $parent->item_id)) {
+                continue;
+            }
+            $kit = Item::query()->findOrFail($parent->item_id);
+            $kitQty = $kit->toBaseQty((float) $parent->qty, (int) $parent->uom_id);
+            $kitBonus = $kit->toBaseQty((float) $parent->qty_bonus, (int) $parent->uom_id);
+            $components = $this->kits->components((int) $kit->getKey());
+            $unitCost = null;
+            if ($direction === 'in') {
+                // shortcut: receipt cost is split evenly per component base unit; add per-component cost shares if hosts need them.
+                $unitsPerKit = array_reduce($components, fn(string $sum, array $component): string => bcadd($sum, $component['per_kit'], 6), '0');
+                $unitCost = (float) bcdiv(
+                    bcmul(KitService::decimal((float) $parent->qty), KitService::decimal((float) $parent->unit_cost), 6),
+                    bcmul(KitService::decimal($kitQty), $unitsPerKit, 6),
+                    6,
+                );
+            }
+            foreach ($components as $component) {
+                $line = $this->createAndValidateLine($document, new LineData(
+                    (int) $component['item']->getKey(),
+                    (int) $component['item']->base_uom_id,
+                    (int) $parent->warehouse_id,
+                    $this->kits->componentQty($component['per_kit'], $kitQty),
+                    $parent->storage_location_id === null ? null : (int) $parent->storage_location_id,
+                    $this->kits->componentQty($component['per_kit'], $kitBonus),
+                    $unitCost,
+                ), $nextLineNo++, $direction);
+                $line->meta = array_merge($line->meta ?? [], ['_kit' => [
+                    'parent_line_no' => (int) $parent->line_no,
+                    'kit_item_id' => (int) $kit->getKey(),
+                    'qty_per_kit' => $component['per_kit'],
+                ]]);
+                $line->save();
+            }
+        }
+    }
+
+    /** Kit cost = sum of its component ledger amounts, recorded on the kit line for reporting. */
+    private function recordKitCosts(Document $document): void
+    {
+        $lines = DocumentLine::query()->where('document_id', $document->getKey())->orderBy('line_no')->get();
+        foreach ($lines as $parent) {
+            $componentIds = $lines->filter(fn(DocumentLine $line): bool => (int) ($line->meta['_kit']['parent_line_no'] ?? 0) === (int) $parent->line_no)
+                ->map(fn(DocumentLine $line): int => (int) $line->getKey())->values()->all();
+            if ($componentIds === []) {
+                continue;
+            }
+            $cost = '0';
+            foreach (StockLedger::query()->whereIn('document_line_id', $componentIds)->pluck('amount') as $amount) {
+                $cost = bcadd($cost, KitService::decimal((float) $amount), 6);
+            }
+            $parent->meta = array_merge($parent->meta ?? [], ['_kit_cost' => $cost]);
+            $parent->save();
         }
     }
 

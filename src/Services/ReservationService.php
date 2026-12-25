@@ -39,7 +39,9 @@ class ReservationService
         return DB::transaction(function () use ($itemId, $qty, $warehouseId, $sourceType, $sourceId): Reservation {
             // The item row is the portable lock anchor for reservation availability.
             // It serializes overlapping reservation decisions even when no reservation row exists yet.
-            Item::query()->lockForUpdate()->findOrFail($itemId);
+            if (Item::query()->lockForUpdate()->findOrFail($itemId)->item_type === 'kit') {
+                throw new \DomainException('Reserve a kit with reserveKit() so its components are reserved.');
+            }
 
             $appliesTo = (array) config('inventory.policies.negative_stock.applies_to', ['goods_issue']);
             if (config('inventory.policies.negative_stock.mode', 'block') === 'block'
