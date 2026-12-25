@@ -362,7 +362,7 @@ final class PostingEngine
             throw new \DomainException("Line {$lineNo}: item is inactive.");
         }
 
-        if ($isCount && ($item->item_type !== 'stock' || ! empty($item->tracking)
+        if ($isCount && ($item->item_type !== 'stock' || $item->trackingPolicy() !== []
             || $data->batchId !== null || $data->serialId !== null || $data->qtyBonus !== 0.0
             || (int) $item->base_uom_id !== $data->uomId || $data->transactionPrice !== null)) {
             throw new \DomainException('Stock count requires untracked stock in base UOM without bonus or transaction pricing.');
@@ -400,7 +400,7 @@ final class PostingEngine
             $item->baseUnitsPer($data->uomId);
         }
         if ($data->uomId !== (int) $item->base_uom_id
-            && (! empty($item->tracking) || $data->batchId !== null || $data->serialId !== null)) {
+            && ($item->trackingPolicy() !== [] || $data->batchId !== null || $data->serialId !== null)) {
             throw new \DomainException("Line {$lineNo}: batch- or serial-tracked lines must use the item's base UOM.");
         }
 

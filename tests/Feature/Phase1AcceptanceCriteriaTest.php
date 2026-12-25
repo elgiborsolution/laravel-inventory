@@ -8,7 +8,11 @@ use ESolution\Inventory\DTO\AccountingPostingData;
 use ESolution\Inventory\DTO\DocumentData;
 use ESolution\Inventory\DTO\LineData;
 use ESolution\Inventory\Enums\DocumentStatus;
+use ESolution\Inventory\Models\Batch;
+use ESolution\Inventory\Models\Certificate;
 use ESolution\Inventory\Models\Document;
+use ESolution\Inventory\Models\Item;
+use ESolution\Inventory\Models\Serial;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\ConfigurationDepthResolver;
 use ESolution\Inventory\Services\InventoryManager;
@@ -222,8 +226,49 @@ test('AC-09 batch and serial ownership mismatch is rejected', function (): void 
     )))->toThrow(DomainException::class, 'different item');
 });
 
-test('AC-09 tracking is enforced only when configured')->todo('Tracking requirement resolution from item/category policy is not implemented.');
-test('AC-10 certificate requirements block invalid posting')->todo('Certificate policy validator is not implemented.');
+test('AC-09 tracking is enforced only when configured', function (): void {
+    // Untracked by default: no batch or serial is needed.
+    expect($this->postReceipt(externalId: 'AC09-UNTRACKED')->status)->toBe(DocumentStatus::POSTED);
+
+    // Category policy turns batch + expiry tracking on for every item in it.
+    DB::table('inv_item_categories')->where('id', 1)->update(['policies' => json_encode([
+        'tracking' => ['batch_required_on_receipt' => true, 'expiry_required_on_receipt' => true],
+    ])]);
+    expect(fn() => $this->postReceipt(externalId: 'AC09-NO-BATCH'))->toThrow(DomainException::class, 'requires a batch');
+    DB::table('inv_batches')->insert(['id' => 30, 'item_id' => 1, 'batch_no' => 'NO-EXP', 'status' => 'available', 'created_at' => now(), 'updated_at' => now()]);
+    expect(fn() => app(InventoryManager::class)->post(new DocumentData(
+        type: 'purchase_receipt', organizationId: 1, trxDate: '2026-08-31', externalId: 'AC09-NO-EXPIRY',
+        lines: [new LineData(1, 1, 1, 1, unitCost: 5, batchId: 30)],
+    )))->toThrow(DomainException::class, 'requires batch expiry');
+
+    // The item's own tracking overrides the category default key by key.
+    DB::table('inv_items')->where('id', 1)->update(['tracking' => json_encode([
+        'batch_required_on_receipt' => false, 'expiry_required_on_receipt' => false,
+    ])]);
+    expect($this->postReceipt(externalId: 'AC09-ITEM-OVERRIDE')->status)->toBe(DocumentStatus::POSTED);
+});
+test('AC-10 certificate requirements block invalid posting', function (): void {
+    DB::table('inv_items')->where('id', 1)->update(['tracking' => json_encode([
+        'batch_required_on_receipt' => true, 'required_batch_certificates_on_issue' => ['COA'],
+    ])]);
+    $batch = Batch::create(['id' => 40, 'item_id' => 1, 'batch_no' => 'COA-B', 'status' => 'available']);
+    app(InventoryManager::class)->post(new DocumentData(
+        type: 'purchase_receipt', organizationId: 1, trxDate: '2026-08-01', externalId: 'AC10-GR',
+        lines: [new LineData(1, 1, 1, 5, unitCost: 5, batchId: 40)],
+    ));
+    $issue = fn(string $externalId) => app(InventoryManager::class)->post(new DocumentData(
+        type: 'goods_issue', organizationId: 1, trxDate: '2026-08-31', externalId: $externalId,
+        lines: [new LineData(1, 1, 1, 1, batchId: 40)],
+    ));
+
+    expect(fn() => $issue('AC10-MISSING'))->toThrow(DomainException::class, 'valid COA certificate');
+    Certificate::create(['trackable_type' => $batch->getMorphClass(), 'trackable_id' => 40, 'type' => 'COA', 'number' => 'OLD', 'expires_at' => '2026-08-30']);
+    expect(fn() => $issue('AC10-EXPIRED'))->toThrow(DomainException::class, 'valid COA certificate')
+        ->and(StockLedger::query()->where('direction', 'out')->count())->toBe(0);
+
+    Certificate::create(['trackable_type' => $batch->getMorphClass(), 'trackable_id' => 40, 'type' => 'COA', 'number' => 'NEW', 'expires_at' => '2027-08-30']);
+    expect($issue('AC10-VALID')->status)->toBe(DocumentStatus::POSTED);
+});
 
 test('AC-11 purchase bonus quantity blends cost', function (): void {
     $this->postReceipt(10, 6, 2, 'AC11-GR');
@@ -243,7 +288,24 @@ test('AC-12 sale bonus consumes total quantity and remains reportable', function
         ->and((float) DB::table('inv_stock_cards')->value('running_qty'))->toBe(0.0);
 });
 
-test('AC-13 certificates cannot attach without a valid tracking identity')->todo('Portable tracking-identity constraint is not implemented.');
+test('AC-13 certificates cannot attach without a valid tracking identity', function (): void {
+    $batch = Batch::create(['item_id' => 1, 'batch_no' => 'B-AC13', 'status' => 'available']);
+    $serial = Serial::create(['item_id' => 1, 'serial_no' => 'S-AC13']);
+    $certificate = fn(string $type, int $id, array $extra = []) => Certificate::create($extra + [
+        'trackable_type' => $type, 'trackable_id' => $id, 'type' => 'COA', 'number' => 'C-' . $id,
+    ]);
+
+    expect(fn() => $certificate((new Item())->getMorphClass(), 1))->toThrow(DomainException::class, 'Batch or Serial')
+        ->and(fn() => $certificate($batch->getMorphClass(), 999))->toThrow(DomainException::class, 'does not exist')
+        ->and(fn() => $certificate($serial->getMorphClass(), 999))->toThrow(DomainException::class, 'does not exist')
+        ->and(fn() => $certificate($batch->getMorphClass(), $batch->id, ['issued_at' => '2026-09-01', 'expires_at' => '2026-08-01']))
+        ->toThrow(DomainException::class, 'precede')
+        ->and(Certificate::query()->count())->toBe(0);
+
+    $certificate($batch->getMorphClass(), $batch->id);
+    $certificate($serial->getMorphClass(), $serial->id);
+    expect(Certificate::query()->count())->toBe(2);
+});
 test('AC-14 reorder notification is deduplicated and creates no purchase document')->todo('Reorder notification service is not implemented.');
 
 test('AC-15 negative stock requires history and settles at actual receipt cost', function (): void {

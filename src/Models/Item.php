@@ -20,6 +20,19 @@ class Item extends Model
     }
 
     /**
+     * Effective tracking rules: the category's `policies.tracking` defaults overridden key-by-key by the item's `tracking`.
+     *
+     * @return array<string, mixed>
+     */
+    public function trackingPolicy(): array
+    {
+        $category = $this->item_category_id === null ? null : ItemCategory::query()->find($this->item_category_id);
+        $categoryPolicies = $category === null ? [] : (array) ($category->policies ?? []);
+
+        return array_replace((array) ($categoryPolicies['tracking'] ?? []), (array) ($this->tracking ?? []));
+    }
+
+    /**
      * Base units per one unit of $uomId (BOX of 12 => 12.0), from inv_uom_conversions.
      * shortcut: direct or inverse conversion rows only, no multi-hop paths; add graph search if hosts need chains.
      */

@@ -242,7 +242,7 @@ final class TransferReversalService
     private function line(Document $document, LineData $data, int $number): DocumentLine
     {
         $item = Item::query()->findOrFail($data->itemId);
-        if (! $item->is_active || $item->item_type !== 'stock' || ! empty($item->tracking)
+        if (! $item->is_active || $item->item_type !== 'stock' || $item->trackingPolicy() !== []
             || app(CostingMethodResolver::class)->resolve($item) !== 'fifo'
             || (int) $item->base_uom_id !== $data->uomId || $data->storageLocationId !== null
             || $data->batchId !== null || $data->serialId !== null) {
