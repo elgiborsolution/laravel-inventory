@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format follows
   backdated documents).
 
 ### Added
+- Inventory `Document` is auto-registered in `approval-flow.approvable_types`
+  when approval-flow is installed (opt out: `inventory.approval.register_approvable_types`).
 - `Inventory::syncAccounting($documentId)` to retry a failed post-commit journal.
 - `Contracts\ValidatesAccountingPosting` (optional, in-transaction validation).
 - Inbound journals without caller credit lines are rejected before posting.

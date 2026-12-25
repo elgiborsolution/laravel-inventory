@@ -32,6 +32,8 @@ return [
         ],
     ],
     'approval' => [
+        // Add inventory documents to approval-flow.approvable_types when approval-flow is installed.
+        'register_approvable_types' => true,
         'rejection_status_map' => [],
     ],
     'events' => ['after_commit' => true],
