@@ -82,3 +82,28 @@ test('two workers resuming one approved document post it exactly once', function
         ->and(StockLedger::query()->whereIn('document_line_id', $document->lines()->select('id'))->count())->toBe(1)
         ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(7.0);
 });
+
+test('two workers syncing one document to accounting create exactly one journal', function (): void {
+    \Illuminate\Support\Facades\Schema::create('test_journals', function (\Illuminate\Database\Schema\Blueprint $table): void {
+        $table->id();
+        $table->string('source_type');
+        $table->string('source_id');
+    });
+    // Accounting is disabled in this process, so the document is posted without a journal.
+    $document = app(InventoryManager::class)->post(new \ESolution\Inventory\DTO\DocumentData(
+        type: 'purchase_receipt',
+        organizationId: 1,
+        trxDate: '2026-09-01',
+        lines: [new \ESolution\Inventory\DTO\LineData(1, 1, 1, 2, unitCost: 10)],
+        externalId: 'GR-SYNC',
+        additionalJournalLines: [['mapping_key' => 'purchase_credit_ap_k', 'amount' => 20]],
+    ));
+
+    $results = concurrentStockOperations(
+        [['sync', $document->id], ['sync', $document->id]],
+        ['INVENTORY_WORKER_DB_JOURNALS' => '1'],
+    );
+
+    expect(DB::table('test_journals')->count())->toBe(1)
+        ->and($results[0]['id'])->toBe($results[1]['id']);
+});

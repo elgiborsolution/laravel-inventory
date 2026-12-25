@@ -18,6 +18,9 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
 
     public ?string $originalJournalId = null;
 
+    /** @var list<?string> results returned by successive lookups before falling back to recorded journals */
+    public array $lookupSequence = [];
+
     public bool $rejectDuplicateReversal = true;
 
     /** @var array<string, string> journal ids by "source_type#source_id", like acc_journal_entries */
@@ -47,6 +50,10 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
 
     public function findOriginalJournalId(string $sourceType, int|string $sourceId): ?string
     {
+        if ($this->lookupSequence !== []) {
+            return array_shift($this->lookupSequence);
+        }
+
         return $this->originalJournalId ?? $this->journalsBySource[$sourceType . '#' . $sourceId] ?? null;
     }
 }

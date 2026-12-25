@@ -318,3 +318,13 @@ test('Laravel accounting gateway honours accounting.table_prefix and string sour
     expect($gateway->findOriginalJournalId('inventory_document', 42))->toBe('1')
         ->and($gateway->findOriginalJournalId('inventory_document', '43'))->toBeNull();
 });
+
+test('journal posting re-checks for an existing journal under the document lock', function (): void {
+    $gateway = bindRealAccountingStub();
+    $document = postBalancedReceipt('AC2-RECHECK');
+    // First lookup misses (another worker is posting); the re-check under the lock finds its journal.
+    $gateway->lookupSequence = [null, 'journal-other-worker'];
+
+    expect(app(InventoryManager::class)->syncAccounting($document->id))->toBe('journal-other-worker')
+        ->and($gateway->posts)->toHaveCount(1);
+});

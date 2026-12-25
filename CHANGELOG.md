@@ -11,7 +11,8 @@ All notable changes to this project are documented here. The format follows
 - Goods issues no longer consume quantity reserved for other source documents.
 - Accounting journals are posted after the inventory transaction commits, so
   deadlock retries/rollbacks cannot leave orphan or duplicate journals; posting
-  is idempotent per `(source_type, source_id)`.
+  is idempotent per `(source_type, source_id)`, serialized by a lock on the
+  inventory document row with a re-check under the lock.
 - `source_id` is sent to accounting as a string; the journal lookup honours
   `accounting.table_prefix`.
 - Balance and Stock Card totals are aggregated in SQL instead of loading every

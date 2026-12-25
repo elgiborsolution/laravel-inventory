@@ -34,8 +34,19 @@ final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccou
         }
         // Idempotent per source document: a retry or re-sync never creates a second journal.
         $existing = $this->gateway->findOriginalJournalId($payload['source_type'], $payload['source_id']);
+        if ($existing !== null) {
+            return $existing;
+        }
 
-        return $existing ?? $this->gateway->post($payload, $data->tenantIdentity);
+        // Serialize concurrent posters (after-commit post vs syncAccounting) on the inventory document row
+        // and re-check under the lock; an accounting-side unique index can't be used because a re-post
+        // after a reversal reuses the same source.
+        return $document->getConnection()->transaction(function () use ($document, $payload, $data): string {
+            Document::query()->whereKey($document->getKey())->lockForUpdate()->firstOrFail();
+
+            return $this->gateway->findOriginalJournalId($payload['source_type'], $payload['source_id'])
+                ?? $this->gateway->post($payload, $data->tenantIdentity);
+        });
     }
 
     /** @return array{service_code: string, trx_date: ?string, source_type: string, source_id: string, items: array<int, mixed>}|null */

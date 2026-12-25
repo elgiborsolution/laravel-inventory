@@ -40,7 +40,9 @@ deadlock. If the external call fails after commit, the exception propagates to
 the caller and the document stays posted without a journal; retry with
 `Inventory::syncAccounting($documentId)`. Posting is idempotent per
 `(source_type, source_id)`: the bridge looks up an existing journal first and
-returns it instead of posting a second one. `source_id` is sent as a string;
+returns it instead of posting a second one. Concurrent posters (the after-commit
+post and `syncAccounting`) are serialized by a row lock on the inventory
+document and re-check for an existing journal under that lock. `source_id` is sent as a string;
 on PostgreSQL this requires a laravel-accounting release whose
 `journal_entries.source_id` column is a string (not uuid). The journal lookup
 uses `config('accounting.table_prefix')` (default `acc_`).

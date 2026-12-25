@@ -43,6 +43,18 @@ $manager = app(InventoryManager::class);
 if ($readyFile = getenv('INVENTORY_WORKER_READY')) {
     touch($readyFile);
 }
+if (getenv('INVENTORY_WORKER_DB_JOURNALS')) {
+    $gateway = new ESolution\Inventory\Tests\Fakes\DatabaseAccountingJournalGateway();
+    app()->instance(ESolution\Inventory\Contracts\AccountingJournalGateway::class, $gateway);
+    app()->instance(ESolution\Inventory\Contracts\AccountingBridge::class, new ESolution\Inventory\Bridges\ExternalAccountingBridge(
+        $gateway,
+        app(ESolution\Inventory\Bridges\Support\ServiceCodeResolver::class),
+        app(ESolution\Inventory\Bridges\Support\MappingKeyGuard::class),
+    ));
+    app()->forgetInstance(ESolution\Inventory\Services\PostingEngine::class);
+    app()->forgetInstance(InventoryManager::class);
+    $manager = app(InventoryManager::class);
+}
 if ($mode = getenv('INVENTORY_WORKER_NEGATIVE_STOCK')) {
     config(['inventory.policies.negative_stock.mode' => $mode]);
 }
@@ -54,6 +66,7 @@ try {
         'issue' => $manager->post(new DocumentData('goods_issue', 1, '2026-09-30', [new LineData(1, 1, 1, (float) $second)], externalId: $first)),
         'consume' => $manager->consume((int) $first, 3, (string) $second),
         'resume' => $manager->resumeApproved((int) $first),
+        'sync' => (object) ['id' => $manager->syncAccounting((int) $first)],
         default => $manager->transfer(new TransferData(1, 2, '2026-09-30', $argv[2], [new LineData(1, 1, 1, 3)])),
     };
     echo json_encode(['id' => $document->id], JSON_THROW_ON_ERROR);
