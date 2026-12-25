@@ -26,8 +26,11 @@ def write_json(path, data):
 
 
 def build(tag, repository, output):
-    if not re.fullmatch(r"v?2\.\d+\.\d+(?:-(?:alpha|beta|RC)\d+)?", tag):
-        raise ValueError("Expected a 2.x release tag, e.g. v2.0.2 or v2.0.2-RC1")
+    match = re.fullmatch(r"v?([1-9]\d*)\.\d+\.\d+(?:-(?:alpha|beta|RC)\d+)?", tag)
+    if not match:
+        raise ValueError("Expected a release tag, e.g. 3.1.0, v3.1.0 or v3.1.0-RC1")
+    # Bundled modules must target the Core major being released.
+    core_constraint = "^" + match.group(1) + ".0"
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("Expected GitHub owner/repository")
     version = tag.removeprefix("v")
@@ -42,8 +45,8 @@ def build(tag, repository, output):
         raise ValueError("Expected Core and nine module manifests")
     for module_file in manifests[1:]:
         module = json.loads(snapshot.read(module_file))
-        if module['require'].get(CORE) != '^2.0':
-            raise ValueError(module['name'] + ' must require Core ^2.0 before distribution')
+        if module['require'].get(CORE) != core_constraint:
+            raise ValueError(module['name'] + ' must require Core ' + core_constraint + ' before distribution')
     # One distribution carries all runtime modules. Their manifests are retained
     # as the local catalog, not published as independently installable artifacts.
     module_manifests = manifests[1:]
@@ -59,8 +62,8 @@ def build(tag, repository, output):
             raise ValueError("Unexpected package name: " + name)
         if name in catalog["packages"]:
             raise ValueError("Duplicate package: " + name)
-        if name != CORE and manifest["require"].get(CORE) != "^2.0":
-            raise ValueError(name + " must require Core ^2.0 before distribution")
+        if name != CORE and manifest["require"].get(CORE) != core_constraint:
+            raise ValueError(name + " must require Core " + core_constraint + " before distribution")
         # Development tooling is maintained in the source monorepo, not runtime ZIPs.
         for key in ("autoload-dev", "require-dev", "scripts", "config", "repositories", "version"):
             manifest.pop(key, None)

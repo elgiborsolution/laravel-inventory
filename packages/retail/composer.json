@@ -10,7 +10,7 @@
   },
   "require": {
     "php": ">=8.2",
-    "elgibor-solution/laravel-inventory": "^2.0"
+    "elgibor-solution/laravel-inventory": "^3.0"
   },
   "extra": {
     "laravel": {
