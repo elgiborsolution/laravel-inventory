@@ -480,7 +480,36 @@ test('AC-21 Core document status remains separate from approval status', functio
         ->and($document->approval_status)->toBe('pending_approval');
 });
 
-test('AC-22 domain events emit at documented lifecycle points')->todo('After-commit domain events are not implemented.');
+test('AC-22 domain events emit at documented lifecycle points', function (): void {
+    $received = [];
+    Illuminate\Support\Facades\Event::listen(ESolution\Inventory\Events\DocumentPosted::class, function ($event) use (&$received): void {
+        // Delivered once per posted document, after commit, with the posted state visible.
+        $received[] = [$event->document->external_id, $event->document->status->value, DB::transactionLevel(),
+            DB::table('inv_documents')->where('id', $event->document->id)->value('status')];
+    });
+
+    $this->postReceipt(externalId: 'AC22-GR');
+    $receipt = $this->postReceipt(externalId: 'AC22-GR-2');
+    DB::table('inv_organizations')->insert(['id' => 2, 'type' => 'warehouse', 'code' => 'WH-02', 'name' => 'Branch', 'created_at' => now(), 'updated_at' => now()]);
+    app(InventoryManager::class)->transfer(new ESolution\Inventory\DTO\TransferData(1, 2, '2026-08-31', 'AC22-TR', [new LineData(1, 1, 1, 1)]));
+    app(InventoryManager::class)->reverse(new ESolution\Inventory\DTO\ReversalRequest($receipt->id, 'AC22 correction', 'AC22-REV'));
+    $approval = new FakeApprovalWorkflowGateway();
+    $approval->requireApproval();
+    app()->instance(ApprovalBridge::class, new ExternalApprovalBridge($approval));
+    app()->forgetInstance(ESolution\Inventory\Services\PostingEngine::class);
+    app()->forgetInstance(InventoryManager::class);
+    $paused = $this->postReceipt(externalId: 'AC22-PAUSED');
+    expect(array_column($received, 0))->toBe(['AC22-GR', 'AC22-GR-2', 'AC22-TR', 'AC22-REV']); // waiting for approval: no posted event yet
+
+    DB::table('inv_documents')->where('id', $paused->id)->update(['status' => 'approved']);
+    app(InventoryManager::class)->resumeApproved($paused->id);
+    app(InventoryManager::class)->resumeApproved($paused->id); // duplicate delivery: no second event
+
+    expect(array_column($received, 0))->toBe(['AC22-GR', 'AC22-GR-2', 'AC22-TR', 'AC22-REV', 'AC22-PAUSED'])
+        ->and(array_unique(array_column($received, 1)))->toBe(['posted'])
+        ->and(array_unique(array_column($received, 2)))->toBe([0])
+        ->and(array_unique(array_column($received, 3)))->toBe(['posted']);
+});
 
 test('AC-23 reservation changes availability state without ledger effects', function (): void {
     $manager = app(InventoryManager::class);

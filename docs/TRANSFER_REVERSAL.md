@@ -30,9 +30,13 @@ $reversal = Inventory::reverse(new ReversalRequest(
 
 ## Supported scope
 
-- Active standard stock items, base UOM, no serial or batch tracking.
-- FIFO costing at warehouse scope; source and target warehouses must differ.
-- Accounting and Approval bridges disabled. Host authorization and approval stay
+- Transfer: active standard stock items, base UOM, no serial or batch tracking,
+  FIFO costing at warehouse scope; source and target warehouses must differ.
+- Reversal: any costing method (FIFO/FEFO, Moving Average, Weighted Average), any
+  costing scope (warehouse or rack), any UOM, and batch/serial-tracked lines. The
+  reversal mirrors each original line (location, batch, serial) and restores the
+  exact original cost layers and ledger amounts.
+- Accounting and Approval bridges disabled (for both transfer and reversal). Host authorization and approval stay
   with the application. Unsupported bridges, movement policies, costing methods,
   tracking, locations and cost overrides are rejected before committing effects.
 - Reversal supports posted `purchase_receipt`, `positive_adjustment`,

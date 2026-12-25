@@ -36,7 +36,7 @@ final class TransferReversalService
 
     public function transfer(TransferData $data): Document
     {
-        $this->guard();
+        $this->guard(transfer: true);
         $this->validateKey($data->externalId);
         if ($data->lines === [] || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $data->trxDate)
             || date('Y-m-d', strtotime($data->trxDate)) !== $data->trxDate) {
@@ -110,7 +110,7 @@ final class TransferReversalService
 
     public function reverse(ReversalRequest $request): Document
     {
-        $this->guard();
+        $this->guard(transfer: false);
         if (trim($request->reason) === '') {
             throw new \DomainException('Reversal requires a reason.');
         }
@@ -158,7 +158,7 @@ final class TransferReversalService
                 $layer = CostLayer::query()->lockForUpdate()->findOrFail($layerId);
                 $delta = $effects->sum(fn(StockLedger $entry): float => ($entry->direction === 'in' ? -1 : 1) * (float) $entry->qty);
                 $result = round((float) $layer->remaining_qty + $delta, 6);
-                if ($layer->is_negative || $layer->batch_id !== null || $result < 0 || $result > (float) $layer->received_qty
+                if ($layer->is_negative || $result < 0 || $result > (float) $layer->received_qty
                     || CostAdjustment::query()->where('negative_layer_id', $layerId)->orWhere('receipt_layer_id', $layerId)->exists()) {
                     throw new \DomainException('Original stock has been consumed or adjusted; reverse dependent movements first.');
                 }
@@ -178,7 +178,7 @@ final class TransferReversalService
                     (float) $oldLine->qty_bonus,
                     batchId: $oldLine->batch_id,
                     serialId: $oldLine->serial_id,
-                ), (int) $oldLine->line_no);
+                ), (int) $oldLine->line_no, reversal: true);
                 $effects = $entries->where('document_line_id', $oldLine->id);
                 $this->assertAvailable($line, (float) $effects->where('direction', 'in')->sum('qty'));
                 foreach ($effects as $entry) {
@@ -199,10 +199,11 @@ final class TransferReversalService
         }, 3);
     }
 
-    private function guard(): void
+    private function guard(bool $transfer): void
     {
+        // Reversal restores the original layers, so it works at any costing scope; transfer creates warehouse layers.
         if (! config('inventory.policies.posting.enabled', true)
-            || config('inventory.costing.scope') !== 'warehouse'
+            || ($transfer && config('inventory.costing.scope') !== 'warehouse')
             || ! $this->accounting instanceof NullAccountingBridge || ! $this->approval instanceof NullApprovalBridge
             || config('inventory.accounting.enabled', false)) {
             throw new \DomainException('Standard transfer/reversal requires warehouse costing, enabled posting, and disabled bridges.');
@@ -239,10 +240,11 @@ final class TransferReversalService
         return $document->load('lines');
     }
 
-    private function line(Document $document, LineData $data, int $number): DocumentLine
+    /** A reversal line mirrors an already-validated original line (any costing method, UOM, location or tracking). */
+    private function line(Document $document, LineData $data, int $number, bool $reversal = false): DocumentLine
     {
         $item = Item::query()->findOrFail($data->itemId);
-        if (! $item->is_active || $item->item_type !== 'stock' || $item->trackingPolicy() !== []
+        if ($reversal ? $item->item_type !== 'stock' : ! $item->is_active || $item->item_type !== 'stock' || $item->trackingPolicy() !== []
             || app(CostingMethodResolver::class)->resolve($item) !== 'fifo'
             || (int) $item->base_uom_id !== $data->uomId || $data->storageLocationId !== null
             || $data->batchId !== null || $data->serialId !== null) {
@@ -258,7 +260,8 @@ final class TransferReversalService
         $line = new DocumentLine([
             'document_id' => $document->id, 'line_no' => $number, 'item_id' => $data->itemId,
             'uom_id' => $data->uomId, 'warehouse_id' => $data->warehouseId,
-            'qty' => $data->qty, 'qty_bonus' => $data->qtyBonus,
+            'qty' => $data->qty, 'qty_bonus' => $data->qtyBonus, 'storage_location_id' => $data->storageLocationId,
+            'batch_id' => $data->batchId, 'serial_id' => $data->serialId,
         ]);
         if ($this->policies->resolve($line) !== null) {
             throw new \DomainException('Custom movement policies are not supported by standard transfer/reversal.');
@@ -282,7 +285,7 @@ final class TransferReversalService
             (string) Document::query()->whereKey($line->document_id)->value('document_type'), $qty);
         app(\ESolution\Inventory\Contracts\LedgerRepository::class)->append([
             'document_line_id' => $line->id, 'item_id' => $line->item_id, 'warehouse_id' => $line->warehouse_id,
-            'direction' => $direction, 'qty' => $qty, 'qty_bonus' => $bonus, 'unit_cost' => $cost,
+            'storage_location_id' => $line->storage_location_id, 'direction' => $direction, 'qty' => $qty, 'qty_bonus' => $bonus, 'unit_cost' => $cost,
             'amount' => $amount ?? round($qty * $cost, 6), 'cost_layer_id' => $layerId,
         ]);
     }

@@ -136,3 +136,31 @@ it('rejects invalid warehouses quantities tracking and UOM', function (string $c
     expect(fn() => app(InventoryManager::class)->transfer($input))->toThrow(DomainException::class)
         ->and(Document::count())->toBe(1);
 })->with(['same warehouse', 'negative', 'precision', 'uom', 'tracking']);
+
+it('reverses rack-scoped average-cost and batch-tracked documents by restoring their exact effects', function (string $method): void {
+    config(['inventory.costing.scope' => 'rack', 'inventory.costing.default_method' => $method]);
+    DB::table('inv_storage_locations')->insert([
+        'id' => 10, 'organization_id' => 1, 'type' => 'rack', 'code' => 'R-10', 'name' => 'R10', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    DB::table('inv_items')->where('id', 1)->update(['tracking' => json_encode(['batch_required_on_receipt' => true])]);
+    DB::table('inv_batches')->insert(['id' => 70, 'item_id' => 1, 'batch_no' => 'B70', 'status' => 'available', 'created_at' => now(), 'updated_at' => now()]);
+    $post = fn(string $type, float $qty, ?float $cost, string $key) => app(InventoryManager::class)->post(new DocumentData(
+        $type, 1, '2026-09-01', [new LineData(1, 1, 1, $qty, 10, unitCost: $cost, batchId: 70)], $key,
+    ));
+    $post('purchase_receipt', 10, 40, 'REV-AVG-1');
+    $second = $post('purchase_receipt', 10, 60, 'REV-AVG-2');
+    $issue = $post('goods_issue', 4, null, 'REV-AVG-GI');
+    $balance = fn() => app(InventoryManager::class)->valuation('rack', 10, 1)[0];
+
+    $before = $balance();
+    $reversal = app(InventoryManager::class)->reverse(new ReversalRequest($issue->id, 'Wrong quantity'));
+    expect($reversal->reversal_of_id)->toBe($issue->id)
+        ->and($balance())->toBe(['item_id' => 1, 'qty' => $before['qty'] + 4, 'value' => 1000.0])
+        ->and(DB::table('inv_stock_ledgers')->where('document_line_id', $reversal->lines()->value('id'))->value('storage_location_id'))->toBe(10);
+
+    // Receipt 2 is still untouched (issue consumed receipt 1 layers), so it can be reversed at its own value.
+    app(InventoryManager::class)->reverse(new ReversalRequest($second->id, 'Duplicate receipt'));
+    expect($balance())->toBe(['item_id' => 1, 'qty' => 10.0, 'value' => 400.0])
+        ->and($issue->fresh()->status->value)->toBe('reversed')
+        ->and($second->fresh()->status->value)->toBe('reversed');
+})->with(['moving_average', 'weighted_average', 'fifo']);
