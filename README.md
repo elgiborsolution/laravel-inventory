@@ -219,14 +219,26 @@ applications that expose inventory endpoints must authorize them with
   `÷ factor`) using `inv_uom_conversions` (direct or inverse row). Stock lines
   whose UOM has no conversion to the item's base UOM are now rejected. Add the
   missing conversion rows before upgrading.
-- **Goods issues respect reservations.** In `block` negative-stock mode an
-  outbound line may not consume stock reserved (active reservations) for a
-  different `source_type`/`source_id`. Issue fulfilment documents with the
-  reservation's source reference.
-- **Accounting is posted after commit.** Mapping errors still roll back, but an
-  external accounting failure now leaves the inventory document posted and the
-  exception is re-thrown; retry with `Inventory::syncAccounting($documentId)`
-  (idempotent). Inbound journals must include the credit side in
+- **Fulfilment issues respect reservations.** Document types listed in
+  `inventory.policies.reservation.protect_on` (default `goods_issue`,
+  `sales_delivery`, `sale`, `work_order_parts_issue`) may not consume stock
+  reserved for a different `source_type`/`source_id` (unless negative stock
+  is `allow`). Stock counts, adjustments and write-offs are never blocked. Issue
+  fulfilment documents with the reservation's source reference.
+- **Accounting is posted after commit.** Run the new migration (it adds
+  `accounting_journal_id`, `accounting_synced_at` and `accounting_error` to
+  `inv_documents`, and marks already-posted documents as synced). Mapping errors
+  still roll back. An external accounting failure no longer throws: the document
+  stays posted, the error is logged and stored in `accounting_error`, and
+  `Events\AccountingSyncFailed` is dispatched. Retry with
+  `php artisan inventory:accounting:sync` (`--list` shows pending documents) or
+  `Inventory::syncAccounting($documentId)`. Both are idempotent, and the method
+  must be called outside a DB transaction (a REPEATABLE READ snapshot could miss
+  a journal created by another worker).
+  Documents posted before the upgrade have no `_accounting_context.skip` flag;
+  don't manually re-sync pre-upgrade ownership-neutral (consignment) receipts.
+  Units are converted and rounded to 6 decimals; batch/serial-tracked lines must
+  use the base UOM. Inbound journals must include the credit side in
   `additionalJournalLines`. `source_id` is sent as a string; on PostgreSQL use
   the laravel-accounting release with a string `source_id` column.
 - Negative-stock cost layers are dated by the document `trx_date`.

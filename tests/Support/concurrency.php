@@ -6,15 +6,17 @@ use Symfony\Component\Process\Process;
 
 /**
  * Starts one PHP process per operation (tests/Support/stock-operation-worker.php), each with its own
- * DB connection, and releases them together once all are ready while item 1 is row-locked.
+ * DB connection, and releases them together once all are ready while $lock holds the contended row lock
+ * (default: item 1, the posting lock anchor).
  *
  * @param list<array{string, string|int}> $operations
  * @param array<string, string> $env
+ * @param (callable(): mixed)|null $lock
  */
-function concurrentStockOperations(array $operations, array $env = []): array
+function concurrentStockOperations(array $operations, array $env = [], ?callable $lock = null): array
 {
     DB::beginTransaction();
-    Item::query()->lockForUpdate()->findOrFail(1);
+    $lock === null ? Item::query()->lockForUpdate()->findOrFail(1) : $lock();
     $workers = [];
     $readyFiles = [];
     try {

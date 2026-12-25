@@ -122,12 +122,13 @@ test('accounting failure after commit keeps the issue and its reservation consum
     app()->forgetInstance(InventoryManager::class);
     app()->forgetInstance(\ESolution\Inventory\Services\PostingEngine::class);
 
-    expect(fn() => app(InventoryManager::class)->post(phase4IssueData(
+    $document = app(InventoryManager::class)->post(phase4IssueData(
         'AC4-ACCOUNTING-GI',
         'SO-AC4-ACCOUNTING',
         3,
         [new ReservationConsumptionData($reservation->getKey(), 1, 3, 'SHIPMENT-ACCOUNTING')],
-    )))->toThrow(DomainException::class, 'Accounting unavailable');
+    ));
+    expect($document->refresh()->accounting_error)->toBe('Accounting unavailable.');
 
     expect(Document::query()->where('external_id', 'AC4-ACCOUNTING-GI')->exists())->toBeTrue()
         ->and(ReservationConsumption::query()->count())->toBe(1)

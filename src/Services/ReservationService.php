@@ -146,7 +146,10 @@ class ReservationService
         $alreadyLinked = (float) ReservationConsumption::query()
             ->where('document_line_id', $line->getKey())
             ->sum('qty');
-        if ($alreadyLinked + $qty > (float) $line->qty + (float) $line->qty_bonus) {
+        // Reservations are in base units; the line may be in another UOM.
+        $lineQty = Item::query()->findOrFail($line->item_id)
+            ->toBaseQty((float) $line->qty + (float) $line->qty_bonus, (int) $line->uom_id);
+        if ($alreadyLinked + $qty > $lineQty + 0.0000001) {
             throw new \DomainException('Reservation consumption exceeds the linked document line quantity.');
         }
     }

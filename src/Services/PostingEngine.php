@@ -16,6 +16,7 @@ use ESolution\Inventory\DTO\DocumentData;
 use ESolution\Inventory\DTO\LineData;
 use ESolution\Inventory\DTO\ReservationConsumptionData;
 use ESolution\Inventory\Enums\DocumentStatus;
+use ESolution\Inventory\Events\AccountingSyncFailed;
 use ESolution\Inventory\Events\DocumentPosted;
 use ESolution\Inventory\Models\Batch;
 use ESolution\Inventory\Models\CostAdjustment;
@@ -28,6 +29,7 @@ use ESolution\Inventory\Models\Serial;
 use ESolution\Inventory\Models\StockLedger;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 final class PostingEngine
 {
@@ -267,27 +269,60 @@ final class PostingEngine
         }
 
         DocumentPosted::dispatchAfterCommit($document->refresh()->load('lines'));
-        if ($accountingData !== null) {
-            // The journal may live on another connection: post it only once inventory has committed,
-            // so a deadlock retry or rollback can never leave an orphan or duplicate journal.
-            // Registered after DocumentPosted so an accounting failure cannot suppress the event.
-            $document->getConnection()->afterCommit(fn() => $this->accounting->post($document, $accountingData));
+        // The journal may live on another connection: post it only once inventory has committed,
+        // so a deadlock retry or rollback can never leave an orphan or duplicate journal.
+        // A failure is recorded on the document (not thrown) so other after-commit callbacks still run.
+        $document->getConnection()->afterCommit(function () use ($document, $accountingData): void {
+            try {
+                $this->postAccounting($document, $accountingData);
+            } catch (\Throwable $exception) {
+                Log::error('Inventory accounting journal failed; retry with inventory:accounting:sync.', [
+                    'document_id' => $document->getKey(),
+                    'exception' => $exception::class,
+                    'message' => $exception->getMessage(),
+                ]);
+                event(new AccountingSyncFailed($document, $exception));
+            }
+        });
+    }
+
+    /** Post (or find) the journal and record the outcome on the document; rethrows after recording a failure. */
+    private function postAccounting(Document $document, ?AccountingPostingData $data): ?string
+    {
+        $documents = Document::query()->whereKey($document->getKey());
+        try {
+            $journalId = $data === null ? null : $this->accounting->post($document, $data);
+        } catch (\Throwable $exception) {
+            $documents->toBase()->update(['accounting_error' => mb_substr($exception->getMessage(), 0, 2000)]);
+
+            throw $exception;
         }
+        $documents->toBase()->update([
+            'accounting_journal_id' => $journalId,
+            'accounting_synced_at' => now(),
+            'accounting_error' => null,
+        ]);
+
+        return $journalId;
     }
 
     /**
      * Re-send the journal of a posted document, e.g. after the accounting call failed post-commit.
      * Idempotent: the bridge returns the existing journal for the same (source_type, source_id).
+     * Must run outside a transaction: under REPEATABLE READ an older snapshot could miss a journal
+     * another worker just created.
      */
     public function syncAccounting(int $documentId): ?string
     {
         $document = Document::query()->findOrFail($documentId);
+        if ($document->getConnection()->transactionLevel() > 0) {
+            throw new \LogicException('syncAccounting must be called outside a database transaction.');
+        }
         if ($document->posting_completed_at === null) {
             throw new \DomainException('Only a posted document can be sent to accounting.');
         }
-        $data = $this->accountingData($document);
 
-        return $data === null ? null : $this->accounting->post($document, $data);
+        return $this->postAccounting($document, $this->accountingData($document));
     }
 
     private function accountingData(Document $document): ?AccountingPostingData
@@ -360,7 +395,11 @@ final class PostingEngine
         }
 
         if ($item->item_type === 'stock') {
-            $this->baseUomFactor($item, $data->uomId);
+            $item->baseUnitsPer($data->uomId);
+        }
+        if ($data->uomId !== (int) $item->base_uom_id
+            && (! empty($item->tracking) || $data->batchId !== null || $data->serialId !== null)) {
+            throw new \DomainException("Line {$lineNo}: batch- or serial-tracked lines must use the item's base UOM.");
         }
 
         $batch = $data->batchId === null ? null : Batch::query()->findOrFail($data->batchId);
@@ -499,9 +538,10 @@ final class PostingEngine
             (int) $line->warehouse_id,
             $line->storage_location_id === null ? null : (int) $line->storage_location_id,
         );
-        $factor = $this->baseUomFactor(Item::query()->findOrFail($line->item_id), (int) $line->uom_id);
+        $item = Item::query()->findOrFail($line->item_id);
         // Ledger and layers are kept in base UOM; the purchase amount is UOM-independent.
-        $quantity = ((float) $line->qty + (float) $line->qty_bonus) * $factor;
+        $quantity = $item->toBaseQty((float) $line->qty + (float) $line->qty_bonus, (int) $line->uom_id);
+        $bonusQuantity = $item->toBaseQty((float) $line->qty_bonus, (int) $line->uom_id);
         $purchaseAmount = (float) $line->qty * (float) $line->unit_cost;
         $blendedUnitCost = $costing ? $purchaseAmount / $quantity : 0.0;
 
@@ -527,7 +567,7 @@ final class PostingEngine
 
         $this->settleNegativeLayers($layer);
 
-        $this->appendLedger($line, 'in', $quantity, $blendedUnitCost, $layer->getKey(), (float) $line->qty_bonus * $factor, round($costing ? $purchaseAmount : 0.0, 6));
+        $this->appendLedger($line, 'in', $quantity, $blendedUnitCost, $layer->getKey(), $bonusQuantity, round($costing ? $purchaseAmount : 0.0, 6));
     }
 
     private function settleNegativeLayers(CostLayer $receiptLayer): void
@@ -578,10 +618,9 @@ final class PostingEngine
             $line->storage_location_id === null ? null : (int) $line->storage_location_id,
         );
         $item = Item::query()->findOrFail($line->item_id);
-        $factor = $this->baseUomFactor($item, (int) $line->uom_id);
-        $remaining = ((float) $line->qty + (float) $line->qty_bonus) * $factor;
+        $remaining = $item->toBaseQty((float) $line->qty + (float) $line->qty_bonus, (int) $line->uom_id);
         $totalQuantity = $remaining;
-        $bonusQuantity = (float) $line->qty_bonus * $factor;
+        $bonusQuantity = $item->toBaseQty((float) $line->qty_bonus, (int) $line->uom_id);
         $this->assertNotReservedForOthers($line, $remaining);
 
         if ($line->storage_location_id !== null) {
@@ -633,7 +672,7 @@ final class PostingEngine
             $remaining = round($remaining - $taken, 6);
         }
 
-        if ($remaining <= 0) {
+        if ($remaining < 0.0000001) {
             return;
         }
 
@@ -669,36 +708,15 @@ final class PostingEngine
         $this->appendLedger($line, 'out', $remaining, $costing ? (float) $lastKnownCost : 0.0, $negativeLayer->getKey(), $bonus);
     }
 
-    /**
-     * Base units per one unit of $uomId for the item (BOX of 12 => 12.0).
-     * shortcut: direct or inverse conversion rows only, no multi-hop paths; add graph search if hosts need chains.
-     */
-    private function baseUomFactor(Item $item, int $uomId): float
-    {
-        $baseUomId = (int) $item->base_uom_id;
-        if ($uomId === $baseUomId) {
-            return 1.0;
-        }
-        $conversions = DB::table('inv_uom_conversions')->where('item_id', $item->getKey());
-        $factor = (clone $conversions)->where('from_uom_id', $uomId)->where('to_uom_id', $baseUomId)->value('factor');
-        if ($factor !== null && (float) $factor > 0) {
-            return (float) $factor;
-        }
-        $inverse = (clone $conversions)->where('from_uom_id', $baseUomId)->where('to_uom_id', $uomId)->value('factor');
-        if ($inverse !== null && (float) $inverse > 0) {
-            return 1 / (float) $inverse;
-        }
-
-        throw new \DomainException("Item {$item->getKey()} has no conversion from UOM {$uomId} to its base UOM.");
-    }
-
     /** Stock reserved by other sources is not available to this issue (its own source's reservations are). */
     private function assertNotReservedForOthers(DocumentLine $line, float $quantity): void
     {
-        if (config('inventory.policies.negative_stock.mode', 'block') === 'allow') {
+        $document = Document::query()->findOrFail($line->document_id);
+        // Only fulfilment-type issues; counts, write-offs and adjustments must always be bookable.
+        if (config('inventory.policies.negative_stock.mode', 'block') === 'allow'
+            || ! in_array($document->document_type, (array) config('inventory.policies.reservation.protect_on', []), true)) {
             return;
         }
-        $document = Document::query()->findOrFail($line->document_id);
         $reservedForOthers = (float) Reservation::query()
             ->where('item_id', $line->item_id)
             ->where('warehouse_id', $line->warehouse_id)

@@ -118,3 +118,45 @@ it('aggregates balances in SQL with the same result as summing every ledger row'
     expect(round((float) $card->running_qty, 6))->toBe(round($qty, 6))
         ->and(round((float) $card->running_value, 6))->toBe(round($value - $adjustments, 6));
 });
+
+it('still books stock counts and write-offs when stock is reserved', function (): void {
+    $this->postReceipt(10);
+    app(InventoryManager::class)->reserve(1, 8, 1, 'App\\Models\\SalesOrder', 'SO-A');
+
+    correctnessPost('negative_adjustment', 'ADJ-DAMAGE', new LineData(1, 1, 1, 4));
+    app(InventoryManager::class)->post(new DocumentData('stock_count', 1, '2026-09-02', [new LineData(1, 1, 1, 5)], externalId: 'COUNT'));
+
+    expect(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(5.0);
+});
+
+it('links a reservation to a converted UOM line in base units', function (): void {
+    correctnessPost('purchase_receipt', 'GR-BOX', new LineData(1, 2, 1, 2, unitCost: 60));
+    $reservation = app(InventoryManager::class)->reserve(1, 12, 1, 'App\\Models\\SalesOrder', 'SO-BOX');
+
+    app(InventoryManager::class)->post(new DocumentData(
+        'goods_issue',
+        1,
+        '2026-09-02',
+        [new LineData(1, 2, 1, 1)],
+        externalId: 'GI-BOX-RES',
+        sourceType: 'App\\Models\\SalesOrder',
+        sourceId: 'SO-BOX',
+        reservationConsumptions: [new ESolution\Inventory\DTO\ReservationConsumptionData($reservation->id, 1, 12, 'SHIP-BOX')],
+    ));
+
+    expect((float) $reservation->refresh()->consumed_qty)->toBe(12.0);
+});
+
+it('rounds converted quantities to the ledger precision', function (): void {
+    DB::table('inv_uoms')->insert(['id' => 5, 'code' => 'DECI', 'name' => 'Tenth']);
+    DB::table('inv_uom_conversions')->insert(['item_id' => 1, 'from_uom_id' => 5, 'to_uom_id' => 1, 'factor' => 0.1]);
+
+    expect(ESolution\Inventory\Models\Item::query()->findOrFail(1)->toBaseQty(3, 5))->toBe(0.3);
+});
+
+it('requires the base UOM for batch- or serial-tracked lines', function (): void {
+    DB::table('inv_items')->where('id', 1)->update(['tracking' => json_encode(['batch' => true])]);
+
+    expect(fn() => correctnessPost('purchase_receipt', 'GR-TRACKED-BOX', new LineData(1, 2, 1, 1, unitCost: 60)))
+        ->toThrow(DomainException::class, 'base UOM');
+});

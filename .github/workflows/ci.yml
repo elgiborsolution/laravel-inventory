@@ -123,6 +123,7 @@ jobs:
       - run: >-
           vendor/bin/pest tests/Feature/Phase1ConcurrencyTest.php tests/Feature/TransferConcurrencyTest.php
           tests/Feature/PostingCorrectnessTest.php tests/Feature/Phase4SalesPurchasingIntegrationTest.php
+          tests/Feature/Phase2AccountingBridgeTest.php
 
   style:
     name: Coding standard

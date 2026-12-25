@@ -39,8 +39,7 @@ final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccou
         }
 
         // Serialize concurrent posters (after-commit post vs syncAccounting) on the inventory document row
-        // and re-check under the lock; an accounting-side unique index can't be used because a re-post
-        // after a reversal reuses the same source.
+        // and re-check under the lock, so inventory does not depend on an accounting-side unique index.
         return $document->getConnection()->transaction(function () use ($document, $payload, $data): string {
             Document::query()->whereKey($document->getKey())->lockForUpdate()->firstOrFail();
 

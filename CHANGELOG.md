@@ -8,7 +8,9 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - Line quantities and unit costs in a non-base UOM are converted to the item's
   base UOM via `inv_uom_conversions`; lines without a conversion path are rejected.
-- Goods issues no longer consume quantity reserved for other source documents.
+- Fulfilment issues (`inventory.policies.reservation.protect_on`) no longer consume
+  quantity reserved for other source documents; counts and adjustments are unaffected.
+- Reservation links compare base-unit quantities; converted quantities are rounded to 6 dp.
 - Accounting journals are posted after the inventory transaction commits, so
   deadlock retries/rollbacks cannot leave orphan or duplicate journals; posting
   is idempotent per `(source_type, source_id)`, serialized by a lock on the
@@ -23,7 +25,11 @@ All notable changes to this project are documented here. The format follows
 ### Added
 - Inventory `Document` is auto-registered in `approval-flow.approvable_types`
   (tenant column `organization_id`) when approval-flow is installed (opt out: `inventory.approval.register_approvable_types`).
-- `Inventory::syncAccounting($documentId)` to retry a failed post-commit journal.
+- `Inventory::syncAccounting($documentId)` and `inventory:accounting:sync` to retry
+  failed post-commit journals; migration adding `accounting_journal_id`,
+  `accounting_synced_at`, `accounting_error` to `inv_documents`;
+  `Events\AccountingSyncFailed` (failures are recorded, not thrown).
+- Batch/serial-tracked lines must use the item's base UOM.
 - `Contracts\ValidatesAccountingPosting` (optional, in-transaction validation).
 - Inbound journals without caller credit lines are rejected before posting.
 - Real multi-process concurrency tests (FIFO, reservation, negative stock,

@@ -145,6 +145,7 @@ final class InventoryServiceProvider extends ServiceProvider
         if ($this->app->runningInConsole()) {
             $this->commands([
                 ValidateAccountingCommand::class,
+                \ESolution\Inventory\Commands\SyncAccountingCommand::class,
                 ValidateApprovalCommand::class,
                 ValidateConfigurationCommand::class,
                 ListModulesCommand::class,

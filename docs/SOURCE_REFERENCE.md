@@ -16,6 +16,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [2026_08_31_000005_create_inv_ledger_tables.php](../database/migrations/2026_08_31_000005_create_inv_ledger_tables.php): inv_cost_layers, inv_stock_ledgers, inv_stock_cards, inv_cost_adjustments
 - [2026_08_31_000006_create_inv_control_tables.php](../database/migrations/2026_08_31_000006_create_inv_control_tables.php): inv_reservations, inv_reservation_consumptions, inv_stock_locks, inv_policy_overrides
 - [2026_09_30_000007_add_unique_inventory_reversal.php](../database/migrations/2026_09_30_000007_add_unique_inventory_reversal.php): inv_documents
+- [2026_12_25_000008_add_accounting_sync_to_inv_documents.php](../database/migrations/2026_12_25_000008_add_accounting_sync_to_inv_documents.php): inv_documents
 
 ### Services and contracts
 

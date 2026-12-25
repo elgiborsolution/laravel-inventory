@@ -36,9 +36,12 @@ inbound journals) are validated inside the inventory transaction, so a mapping
 error still rolls back the complete posting. The journal itself is posted only
 **after the inventory transaction commits** (`afterCommit`), because the journal
 may live on another connection and the inventory transaction may be retried on
-deadlock. If the external call fails after commit, the exception propagates to
-the caller and the document stays posted without a journal; retry with
-`Inventory::syncAccounting($documentId)`. Posting is idempotent per
+deadlock. If the external call fails after commit, the document stays posted
+without a journal: the failure is logged, stored in `inv_documents.accounting_error`
+and `Events\AccountingSyncFailed` is dispatched (nothing is thrown, so other
+after-commit callbacks still run). On success `accounting_journal_id` and
+`accounting_synced_at` are stored. Retry with `php artisan inventory:accounting:sync`
+or `Inventory::syncAccounting($documentId)` (outside a DB transaction). Posting is idempotent per
 `(source_type, source_id)`: the bridge looks up an existing journal first and
 returns it instead of posting a second one. Concurrent posters (the after-commit
 post and `syncAccounting`) are serialized by a row lock on the inventory
@@ -180,6 +183,6 @@ mapping contoh sebagai jaminan keberadaan akun eksternal.
 Contoh kegagalan: kode service hilang, mapping role return/gain/loss hilang, atau
 `Accounting JournalService did not return a journal id.` Kesalahan mapping
 membatalkan transaksi lokal; kegagalan panggilan eksternal setelah commit
-dikembalikan ke pemanggil dan dapat diulang dengan `Inventory::syncAccounting()`. Efek di sistem eksternal tetap memerlukan
+dicatat di `accounting_error` dan dapat diulang dengan `php artisan inventory:accounting:sync`. Efek di sistem eksternal tetap memerlukan
 jaminan transaksi/idempotency adaptor; retry aplikasi memakai externalId Core yang
 sama. Paket ini tidak menjanjikan distributed rollback untuk layanan remote.

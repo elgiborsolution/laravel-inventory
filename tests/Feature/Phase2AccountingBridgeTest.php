@@ -96,27 +96,49 @@ test('AC2-02 AC2-03 AC2-04 and AC2-05 forward mapped cost caller lines and tenan
         ->and($call['tenant'])->toBe('tenant-77');
 });
 
-test('AC2-06 external failure after commit propagates, keeps stock, and syncAccounting retries once', function (): void {
+test('AC2-06 external failure after commit is recorded, keeps stock, and the sync command retries once', function (): void {
     $gateway = new FakeAccountingJournalGateway();
     $gateway->postException = new RuntimeException('Accounting period is locked.', 423);
     bindRealAccountingStub($gateway);
-    $events = 0;
+    $events = [];
     \Illuminate\Support\Facades\Event::listen(\ESolution\Inventory\Events\DocumentPosted::class, function () use (&$events): void {
-        ++$events;
+        $events[] = 'posted';
+    });
+    \Illuminate\Support\Facades\Event::listen(\ESolution\Inventory\Events\AccountingSyncFailed::class, function ($event) use (&$events): void {
+        $events[] = 'failed:' . $event->exception->getMessage();
     });
 
-    expect(fn() => postBalancedReceipt('AC2-06-LOCKED'))
-        ->toThrow(RuntimeException::class, 'period is locked');
-    $document = Document::query()->sole();
-    expect($events)->toBe(1)
+    $document = postBalancedReceipt('AC2-06-LOCKED')->refresh();
+    expect($events)->toBe(['posted', 'failed:Accounting period is locked.'])
         ->and($document->status->value)->toBe('posted')
+        ->and($document->accounting_synced_at)->toBeNull()
+        ->and($document->accounting_error)->toBe('Accounting period is locked.')
         ->and(DB::table('inv_stock_ledgers')->count())->toBe(1)
         ->and($gateway->posts)->toBe([]);
+    $this->artisan('inventory:accounting:sync', ['--list' => true])->expectsOutputToContain((string) $document->id)->assertSuccessful();
+    $this->artisan('inventory:accounting:sync')->assertFailed();
 
     $gateway->postException = null;
-    expect(app(InventoryManager::class)->syncAccounting($document->id))->toBe('journal-1')
+    $this->artisan('inventory:accounting:sync')->expectsOutputToContain('journal-1')->assertSuccessful();
+    $document->refresh();
+    expect($document->accounting_journal_id)->toBe('journal-1')
+        ->and($document->accounting_synced_at)->not->toBeNull()
+        ->and($document->accounting_error)->toBeNull()
         ->and(app(InventoryManager::class)->syncAccounting($document->id))->toBe('journal-1')
         ->and($gateway->posts)->toHaveCount(1);
+    // Nothing left to sync.
+    $this->artisan('inventory:accounting:sync', ['--list' => true])->doesntExpectOutputToContain('purchase_receipt')->assertSuccessful();
+});
+
+test('syncAccounting refuses to run inside a transaction', function (): void {
+    bindRealAccountingStub();
+    $document = postBalancedReceipt('AC2-IN-TX');
+    DB::beginTransaction();
+    try {
+        expect(fn() => app(InventoryManager::class)->syncAccounting($document->id))->toThrow(LogicException::class, 'outside');
+    } finally {
+        DB::rollBack();
+    }
 });
 
 test('journal is posted only after the inventory transaction commits', function (): void {
@@ -163,14 +185,13 @@ test('inbound journal without caller credit lines fails closed and rolls back', 
     expect($gateway->posts)->toBe([])->and(Document::query()->count())->toBe(0);
 });
 
-test('external validation errors after commit propagate to the caller', function (string $message): void {
+test('external validation errors after commit are recorded on the document', function (string $message): void {
     $gateway = new FakeAccountingJournalGateway();
     $gateway->postException = new DomainException($message);
     bindRealAccountingStub($gateway);
 
-    expect(fn() => postBalancedReceipt('AC2-EXTERNAL-' . md5($message)))
-        ->toThrow(DomainException::class, $message);
-    expect(Document::query()->count())->toBe(1);
+    $document = postBalancedReceipt('AC2-EXTERNAL-' . md5($message))->refresh();
+    expect($document->accounting_error)->toBe($message)->and($document->accounting_synced_at)->toBeNull();
 })->with(['Dynamic mapping requires account_id.', 'Required mapping key is missing.']);
 
 test('AC2-08 missing mapping fails closed before the external call', function (): void {

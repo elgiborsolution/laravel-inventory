@@ -37,7 +37,7 @@ test('two workers cannot over-consume one reservation', function (): void {
     $results = concurrentStockOperations([
         ['consume', $reservation->id . ':SHIP-A'],
         ['consume', $reservation->id . ':SHIP-B'],
-    ]);
+    ], lock: fn() => Reservation::query()->lockForUpdate()->findOrFail($reservation->id));
 
     expect(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(1)
         ->and((float) Reservation::query()->findOrFail($reservation->id)->consumed_qty)->toBe(3.0);
@@ -75,7 +75,10 @@ test('two workers resuming one approved document post it exactly once', function
     // Simulate the approval callback without resuming in this process.
     DB::table('inv_documents')->where('id', $document->id)->update(['status' => 'approved']);
 
-    $results = concurrentStockOperations([['resume', $document->id], ['resume', $document->id]]);
+    $results = concurrentStockOperations(
+        [['resume', $document->id], ['resume', $document->id]],
+        lock: fn() => Document::query()->lockForUpdate()->findOrFail($document->id),
+    );
 
     expect($results[0]['id'] ?? null)->toBe($document->id)
         ->and($results[1]['id'] ?? null)->toBe($document->id)
@@ -102,6 +105,7 @@ test('two workers syncing one document to accounting create exactly one journal'
     $results = concurrentStockOperations(
         [['sync', $document->id], ['sync', $document->id]],
         ['INVENTORY_WORKER_DB_JOURNALS' => '1'],
+        fn() => Document::query()->lockForUpdate()->findOrFail($document->id),
     );
 
     expect(DB::table('test_journals')->count())->toBe(1)
