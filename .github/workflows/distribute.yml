@@ -23,6 +23,9 @@ jobs:
     permissions:
       contents: write
       actions: read
+      pages: read
+    outputs:
+      pages: ${{ steps.pages.outputs.enabled }}
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
       GH_TOKEN: ${{ github.token }}
@@ -62,12 +65,24 @@ jobs:
         run: python tools/distribute.py build --tag "$RELEASE_TAG" --repository "$GITHUB_REPOSITORY"
       - name: Upload immutable release assets and rebuild full catalog
         run: python tools/distribute.py publish --tag "$RELEASE_TAG" --repository "$GITHUB_REPOSITORY"
+      - name: Check whether GitHub Pages is enabled
+        id: pages
+        shell: bash
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" >/dev/null 2>&1; then
+            echo enabled=true >> "$GITHUB_OUTPUT"
+          else
+            echo enabled=false >> "$GITHUB_OUTPUT"
+            echo '::notice::GitHub Pages is not enabled (Settings > Pages > Source: GitHub Actions); the catalog is attached to the release only.'
+          fi
       - uses: actions/upload-pages-artifact@v3
+        if: steps.pages.outputs.enabled == 'true'
         with:
           path: build/site
 
   deploy:
     needs: build
+    if: needs.build.outputs.pages == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write
