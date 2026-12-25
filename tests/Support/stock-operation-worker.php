@@ -58,6 +58,9 @@ if (getenv('INVENTORY_WORKER_DB_JOURNALS')) {
     app()->forgetInstance(InventoryManager::class);
     $manager = app(InventoryManager::class);
 }
+if (getenv('INVENTORY_WORKER_RESERVATION_POLICY')) {
+    config(['inventory.policies.negative_stock.applies_to' => ['goods_issue', 'reservation']]);
+}
 if ($mode = getenv('INVENTORY_WORKER_NEGATIVE_STOCK')) {
     config(['inventory.policies.negative_stock.mode' => $mode]);
 }
@@ -77,6 +80,7 @@ try {
 
             return (object) ['id' => (int) $first];
         })(),
+        'reserve' => $manager->reserve(1, (float) $second, 1, 'App\\Models\\SalesOrder', (string) $first),
         'lock' => $manager->lock(1, 'warehouse', 1, (float) $second, $first),
         'sync' => (object) ['id' => $manager->syncAccounting((int) $first)],
         default => $manager->transfer(new TransferData(1, 2, '2026-09-30', $argv[2], [new LineData(1, 1, 1, 3)])),

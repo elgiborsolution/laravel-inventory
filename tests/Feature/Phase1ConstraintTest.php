@@ -76,3 +76,24 @@ test('database guarantees batch and serial ownership matches document item', fun
     DB::table('inv_cost_layers')->insert(['item_id' => 2, 'batch_id' => 50] + $layer);
     expect(DB::table('inv_document_lines')->count())->toBe(1)->and(DB::table('inv_cost_layers')->count())->toBe(1);
 });
+
+test('database restricts polymorphic costing and lock scopes to warehouse or rack', function (): void {
+    $now = ['created_at' => now(), 'updated_at' => now()];
+    expect(fn() => DB::table('inv_stock_cards')->insert(['item_id' => 1, 'scope_type' => 'zone', 'scope_id' => 1, 'as_of' => '2026-08-31'] + $now))
+        ->toThrow(QueryException::class)
+        ->and(fn() => DB::table('inv_stock_locks')->insert(['item_id' => 1, 'scope_type' => 'bin', 'scope_id' => 1] + $now))->toThrow(QueryException::class)
+        ->and(fn() => DB::table('inv_cost_layers')->insert(['item_id' => 1, 'scope_type' => 'Warehouse', 'scope_id' => 1, 'received_qty' => 1,
+            'remaining_qty' => 1, 'unit_cost' => 1, 'received_at' => now()] + $now))->toThrow(QueryException::class);
+
+    DB::table('inv_stock_cards')->insert(['item_id' => 1, 'scope_type' => 'rack', 'scope_id' => 1, 'as_of' => '2026-08-31'] + $now);
+    expect(DB::table('inv_stock_cards')->count())->toBe(1);
+});
+
+test('database enforces scoped document idempotency keys', function (): void {
+    $document = ['document_type' => 'purchase_receipt', 'organization_id' => 1, 'trx_date' => '2026-08-31', 'external_id' => 'KEY-1',
+        'created_at' => now(), 'updated_at' => now()];
+    DB::table('inv_documents')->insert($document + ['source_type' => 'purchase_order']);
+    DB::table('inv_documents')->insert($document + ['source_type' => 'sales_order']); // same key, other source: allowed
+
+    expect(fn() => DB::table('inv_documents')->insert($document + ['source_type' => 'purchase_order']))->toThrow(QueryException::class);
+});

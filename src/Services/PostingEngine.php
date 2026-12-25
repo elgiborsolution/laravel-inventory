@@ -234,8 +234,12 @@ final class PostingEngine
             if ($lineItem->item_type !== 'stock' || $lineDirection === 'none') {
                 continue;
             }
-            $this->locks->assertMovementAllowed($line, $lineDirection, (string) $document->document_type,
-                $lineItem->toBaseQty((float) $line->qty + (float) $line->qty_bonus, (int) $line->uom_id));
+            $this->locks->assertMovementAllowed(
+                $line,
+                $lineDirection,
+                (string) $document->document_type,
+                $lineItem->toBaseQty((float) $line->qty + (float) $line->qty_bonus, (int) $line->uom_id),
+            );
             if ($lineDirection === 'in') {
                 $movementPolicy instanceof OwnershipNeutralMovementPolicy
                     ? $hasOwnershipNeutralReceipt = true

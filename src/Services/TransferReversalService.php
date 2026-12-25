@@ -281,8 +281,12 @@ final class TransferReversalService
     private function entry(DocumentLine $line, string $direction, float $qty, float $cost, int $layerId, float $bonus = 0, ?float $amount = null): void
     {
         // Per slice: earlier slices are already in the ledger, so this equals checking the line total.
-        app(StockLockService::class)->assertMovementAllowed($line, $direction,
-            (string) Document::query()->whereKey($line->document_id)->value('document_type'), $qty);
+        app(StockLockService::class)->assertMovementAllowed(
+            $line,
+            $direction,
+            (string) Document::query()->whereKey($line->document_id)->value('document_type'),
+            $qty,
+        );
         app(\ESolution\Inventory\Contracts\LedgerRepository::class)->append([
             'document_line_id' => $line->id, 'item_id' => $line->item_id, 'warehouse_id' => $line->warehouse_id,
             'storage_location_id' => $line->storage_location_id, 'direction' => $direction, 'qty' => $qty, 'qty_bonus' => $bonus, 'unit_cost' => $cost,

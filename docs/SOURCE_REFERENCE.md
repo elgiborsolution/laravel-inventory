@@ -17,12 +17,18 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [2026_08_31_000006_create_inv_control_tables.php](../database/migrations/2026_08_31_000006_create_inv_control_tables.php): inv_reservations, inv_reservation_consumptions, inv_stock_locks, inv_policy_overrides
 - [2026_09_30_000007_add_unique_inventory_reversal.php](../database/migrations/2026_09_30_000007_add_unique_inventory_reversal.php): inv_documents
 - [2026_12_25_000008_add_accounting_sync_to_inv_documents.php](../database/migrations/2026_12_25_000008_add_accounting_sync_to_inv_documents.php): inv_documents
+- [2026_12_25_000009_add_mode_to_inv_stock_locks.php](../database/migrations/2026_12_25_000009_add_mode_to_inv_stock_locks.php): inv_stock_locks
+- [2026_12_25_000010_create_inv_reorder_tables.php](../database/migrations/2026_12_25_000010_create_inv_reorder_tables.php): inv_reorder_rules, inv_reorder_notifications
+- [2026_12_25_000011_add_inventory_integrity_constraints.php](../database/migrations/2026_12_25_000011_add_inventory_integrity_constraints.php): inv_batches, inv_serials, inv_document_lines, inv_cost_layers
 
 ### Services and contracts
 
 - [ESolution\Inventory\Services\ConfigurationDepthResolver](../src/Services/ConfigurationDepthResolver.php)
   - `validate(array $config): array`
+  - `assertNodeLevel(string $tree, string $type, ?string $parentType, bool $parentActive [optional]): void`
   - `costingScope(int $warehouseId, ?int $locationId [optional]): array`
+- [ESolution\Inventory\Services\CostingMethodResolver](../src/Services/CostingMethodResolver.php)
+  - `resolve(ESolution\Inventory\Models\Item $item, ?int $locationId [optional]): string`
 - [ESolution\Inventory\Services\InMemoryDocumentTypeRegistry](../src/Services/InMemoryDocumentTypeRegistry.php)
   - `register(string $type, ESolution\Inventory\Support\DocumentTypeDefinition $definition): void`
   - `get(string $type): ESolution\Inventory\Support\DocumentTypeDefinition`
@@ -38,6 +44,11 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `release(int $id, ?float $qty [optional]): ESolution\Inventory\Models\Reservation`
   - `consume(int $id, float $qty, string $key, ?int $lineId [optional]): ESolution\Inventory\Models\Reservation`
   - `stockCard(int $itemId, int $warehouseId, ?int $storageLocationId [optional]): array`
+  - `movements(int $itemId, string $scopeType, int $scopeId, ?string $fromDate [optional], ?string $toDate [optional]): array`
+  - `valuation(string $scopeType, int $scopeId, ?int $itemId [optional]): array`
+  - `lock(int $itemId, string $scopeType, int $scopeId, float $qty, ?string $reason [optional], ?DateTimeInterface $expiresAt [optional]): ESolution\Inventory\Models\StockLock`
+  - `freeze(?int $itemId, string $scopeType, int $scopeId, ?string $reason [optional], ?DateTimeInterface $expiresAt [optional]): ESolution\Inventory\Models\StockLock`
+  - `unlock(int $lockId): ESolution\Inventory\Models\StockLock`
   - `availability(int $itemId, int $warehouseId): ESolution\Inventory\DTO\StockAvailability`
 - [ESolution\Inventory\Services\MovementPolicyManager](../src/Services/MovementPolicyManager.php)
   - `register(string $inventoryModel, string $policyClass): void`
@@ -50,6 +61,8 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `post(ESolution\Inventory\DTO\DocumentData $data): ESolution\Inventory\Models\Document`
   - `resumeApproved(int $documentId): ESolution\Inventory\Models\Document`
   - `syncAccounting(int $documentId): ?string`
+- [ESolution\Inventory\Services\ReorderService](../src/Services/ReorderService.php)
+  - `check(): array`
 - [ESolution\Inventory\Services\ReservationService](../src/Services/ReservationService.php)
   - `reserve(int $itemId, float $qty, int $warehouseId, string $sourceType, string $sourceId): ESolution\Inventory\Models\Reservation`
   - `release(int $id, ?float $qty [optional]): ESolution\Inventory\Models\Reservation`
@@ -63,6 +76,11 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `refresh(ESolution\Inventory\Models\DocumentLine $line): ESolution\Inventory\Models\StockCard`
 - [ESolution\Inventory\Services\StockCardReport](../src/Services/StockCardReport.php)
   - `forItem(int $itemId, int $warehouseId, ?int $storageLocationId [optional]): array`
+- [ESolution\Inventory\Services\StockLockService](../src/Services/StockLockService.php)
+  - `lock(int $itemId, string $scopeType, int $scopeId, float $qty, ?string $reason [optional], ?DateTimeInterface $expiresAt [optional]): ESolution\Inventory\Models\StockLock`
+  - `freeze(?int $itemId, string $scopeType, int $scopeId, ?string $reason [optional], ?DateTimeInterface $expiresAt [optional]): ESolution\Inventory\Models\StockLock`
+  - `unlock(int $lockId): ESolution\Inventory\Models\StockLock`
+  - `assertMovementAllowed(ESolution\Inventory\Models\DocumentLine $line, string $direction, string $documentType, float $baseQty): void`
 - [ESolution\Inventory\Services\TrackingPolicy](../src/Services/TrackingPolicy.php)
   - `validateLine(ESolution\Inventory\Models\Item $item, ?ESolution\Inventory\Models\Batch $batch, string $direction, ESolution\Inventory\DTO\LineData $line, Carbon\CarbonInterface $trxDate): void`
   - `prepareIssueLayers(Illuminate\Database\Eloquent\Builder $query, ESolution\Inventory\Models\Item $item, Carbon\CarbonInterface $trxDate): Illuminate\Database\Eloquent\Builder`
@@ -93,6 +111,13 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `get(string $type): ESolution\Inventory\Support\DocumentTypeDefinition`
   - `has(string $type): bool`
   - `all(): array`
+- [ESolution\Inventory\Contracts\ItemRepository](../src/Contracts/ItemRepository.php)
+  - `find(int $id): ESolution\Inventory\Models\Item`
+  - `lockForUpdate(array $ids): void`
+- [ESolution\Inventory\Contracts\LedgerRepository](../src/Contracts/LedgerRepository.php)
+  - `append(array $attributes): ESolution\Inventory\Models\StockLedger`
+  - `movements(int $itemId, string $scopeType, int $scopeId, ?string $fromDate [optional], ?string $toDate [optional]): array`
+  - `valuation(string $scopeType, int $scopeId, ?int $itemId [optional]): array`
 - [ESolution\Inventory\Contracts\MovementPolicy](../src/Contracts/MovementPolicy.php)
   - `name(): string`
   - `validate(ESolution\Inventory\Models\DocumentLine $line, string $direction): void`
@@ -101,6 +126,10 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `resolve(ESolution\Inventory\Models\DocumentLine $line): ?ESolution\Inventory\Contracts\MovementPolicy`
   - `resolvedModel(ESolution\Inventory\Models\DocumentLine $line): string`
 - [ESolution\Inventory\Contracts\OwnershipNeutralMovementPolicy](../src/Contracts/OwnershipNeutralMovementPolicy.php)
+- [ESolution\Inventory\Contracts\ReservationRepository](../src/Contracts/ReservationRepository.php)
+  - `lockForUpdate(int $id): ESolution\Inventory\Models\Reservation`
+  - `create(array $attributes): ESolution\Inventory\Models\Reservation`
+  - `activeRemaining(int $itemId, int $warehouseId): float`
 - [ESolution\Inventory\Contracts\ValidatesAccountingPosting](../src/Contracts/ValidatesAccountingPosting.php)
   - `validate(ESolution\Inventory\Models\Document $document, ESolution\Inventory\DTO\AccountingPostingData $data): void`
 

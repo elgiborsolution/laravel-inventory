@@ -40,14 +40,16 @@ it('prevents Core from importing vertical namespaces', function (): void {
     }
 });
 
-it('prevents Core migrations from owning vertical or external tables', function (): void {
+it('prevents Core migrations from owning or referencing vertical or external tables', function (): void {
     $forbiddenPrefixes = ['invr_', 'invw_', 'invm_', 'invh_', 'invf_', 'inva_', 'invp_', 'invat_', 'invl_', 'acc_', 'approval_'];
 
     foreach (inventoryPhpFiles(dirname(__DIR__, 2) . '/database/migrations') as $file) {
         $source = file_get_contents($file);
 
         foreach ($forbiddenPrefixes as $prefix) {
-            expect($source)->not->toContain("Schema::create('{$prefix}", "Core migration {$file} owns {$prefix} tables");
+            expect($source)->not->toContain("Schema::create('{$prefix}", "Core migration {$file} owns {$prefix} tables")
+                // Foreign keys (constrained()/on()) or any other table reference into a vertical/external table.
+                ->and($source)->not->toContain("'{$prefix}", "Core migration {$file} references {$prefix} tables");
         }
     }
 });

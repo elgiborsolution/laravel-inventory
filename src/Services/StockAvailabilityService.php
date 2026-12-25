@@ -2,11 +2,10 @@
 
 namespace ESolution\Inventory\Services;
 
-use ESolution\Inventory\DTO\StockAvailability;
 use ESolution\Inventory\Contracts\ReservationRepository;
+use ESolution\Inventory\DTO\StockAvailability;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Models\StockLock;
-
 
 final class StockAvailabilityService
 {

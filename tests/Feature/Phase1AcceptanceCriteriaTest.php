@@ -13,9 +13,9 @@ use ESolution\Inventory\Models\Certificate;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\Organization;
-use ESolution\Inventory\Models\StorageLocation;
 use ESolution\Inventory\Models\Serial;
 use ESolution\Inventory\Models\StockLedger;
+use ESolution\Inventory\Models\StorageLocation;
 use ESolution\Inventory\Services\ConfigurationDepthResolver;
 use ESolution\Inventory\Services\InventoryManager;
 use ESolution\Inventory\Support\DocumentTypeDefinition;
@@ -269,7 +269,10 @@ test('AC-09 tracking is enforced only when configured', function (): void {
     expect(fn() => $this->postReceipt(externalId: 'AC09-NO-BATCH'))->toThrow(DomainException::class, 'requires a batch');
     DB::table('inv_batches')->insert(['id' => 30, 'item_id' => 1, 'batch_no' => 'NO-EXP', 'status' => 'available', 'created_at' => now(), 'updated_at' => now()]);
     expect(fn() => app(InventoryManager::class)->post(new DocumentData(
-        type: 'purchase_receipt', organizationId: 1, trxDate: '2026-08-31', externalId: 'AC09-NO-EXPIRY',
+        type: 'purchase_receipt',
+        organizationId: 1,
+        trxDate: '2026-08-31',
+        externalId: 'AC09-NO-EXPIRY',
         lines: [new LineData(1, 1, 1, 1, unitCost: 5, batchId: 30)],
     )))->toThrow(DomainException::class, 'requires batch expiry');
 
@@ -285,11 +288,17 @@ test('AC-10 certificate requirements block invalid posting', function (): void {
     ])]);
     $batch = Batch::create(['id' => 40, 'item_id' => 1, 'batch_no' => 'COA-B', 'status' => 'available']);
     app(InventoryManager::class)->post(new DocumentData(
-        type: 'purchase_receipt', organizationId: 1, trxDate: '2026-08-01', externalId: 'AC10-GR',
+        type: 'purchase_receipt',
+        organizationId: 1,
+        trxDate: '2026-08-01',
+        externalId: 'AC10-GR',
         lines: [new LineData(1, 1, 1, 5, unitCost: 5, batchId: 40)],
     ));
     $issue = fn(string $externalId) => app(InventoryManager::class)->post(new DocumentData(
-        type: 'goods_issue', organizationId: 1, trxDate: '2026-08-31', externalId: $externalId,
+        type: 'goods_issue',
+        organizationId: 1,
+        trxDate: '2026-08-31',
+        externalId: $externalId,
         lines: [new LineData(1, 1, 1, 1, batchId: 40)],
     ));
 
@@ -415,14 +424,24 @@ test('AC-16 freeze blocks every movement at its scope except stock counts', func
         ->toThrow(DomainException::class, 'frozen');
 
     // The count that the freeze protects can still post its variance.
-    $count = $manager->post(new DocumentData(type: 'stock_count', organizationId: 1, trxDate: '2026-08-31', externalId: 'AC16-F-COUNT',
-        lines: [new LineData(1, 1, 1, 4)]));
+    $count = $manager->post(new DocumentData(
+        type: 'stock_count',
+        organizationId: 1,
+        trxDate: '2026-08-31',
+        externalId: 'AC16-F-COUNT',
+        lines: [new LineData(1, 1, 1, 4)],
+    ));
     expect($count->status)->toBe(DocumentStatus::POSTED)
         ->and($manager->availability(1, 1)->onHandQty)->toBe(4.0);
 
     // Other warehouses are unaffected; an expired freeze no longer applies.
-    expect(app(InventoryManager::class)->post(new DocumentData(type: 'purchase_receipt', organizationId: 1, trxDate: '2026-08-31',
-        externalId: 'AC16-F-WH2', lines: [new LineData(1, 1, 2, 1, unitCost: 10)]))->status)->toBe(DocumentStatus::POSTED);
+    expect(app(InventoryManager::class)->post(new DocumentData(
+        type: 'purchase_receipt',
+        organizationId: 1,
+        trxDate: '2026-08-31',
+        externalId: 'AC16-F-WH2',
+        lines: [new LineData(1, 1, 2, 1, unitCost: 10)],
+    ))->status)->toBe(DocumentStatus::POSTED);
     $manager->unlock($freeze->id);
     $manager->freeze(1, 'warehouse', 1, 'Expired', now()->subMinute());
     expect($this->postIssue(1, externalId: 'AC16-F-AFTER')->status)->toBe(DocumentStatus::POSTED);

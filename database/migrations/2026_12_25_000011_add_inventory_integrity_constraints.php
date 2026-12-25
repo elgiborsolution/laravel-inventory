@@ -8,7 +8,8 @@ use Illuminate\Support\Facades\Schema;
 /**
  * Database-level backstops for invariants the services already enforce:
  * - a batch/serial on a document line or cost layer belongs to the same item (composite foreign keys);
- * - reservation quantities are non-negative and consumed + released never exceeds reserved.
+ * - reservation quantities are non-negative and consumed + released never exceeds reserved;
+ * - polymorphic costing/lock scopes are only `warehouse` or `rack`.
  */
 return new class extends Migration {
     private const CHECK = 'inv_reservation_totals_check';
@@ -25,31 +26,46 @@ return new class extends Migration {
             $table->foreign(['batch_id', 'item_id'], 'inv_cost_layer_batch_item_fk')->references(['id', 'item_id'])->on('inv_batches');
         });
 
-        $table = DB::getTablePrefix() . 'inv_reservations';
-        $invalid = 'reserved_qty <= 0 OR consumed_qty < 0 OR released_qty < 0 OR consumed_qty + released_qty > reserved_qty';
-        if (DB::getDriverName() === 'sqlite') {
-            // SQLite cannot add a CHECK to an existing table; triggers give the same guarantee (REAL tolerance).
-            $sqliteInvalid = str_replace('> reserved_qty', '> reserved_qty + 0.0000005', $invalid);
-            foreach (['INSERT', 'UPDATE'] as $event) {
-                DB::unprepared("CREATE TRIGGER {$table}_totals_" . strtolower($event) . " BEFORE {$event} ON {$table} "
-                    . 'WHEN ' . str_replace(['reserved_qty', 'consumed_qty', 'released_qty'], ['NEW.reserved_qty', 'NEW.consumed_qty', 'NEW.released_qty'], $sqliteInvalid)
-                    . " BEGIN SELECT RAISE(ABORT, '" . self::CHECK . "'); END");
-            }
+        foreach ($this->checks() as $name => [$table, $valid, $sqliteValid]) {
+            $table = DB::getTablePrefix() . $table;
+            if (DB::getDriverName() === 'sqlite') {
+                // SQLite cannot add a CHECK to an existing table; BEFORE triggers give the same guarantee.
+                foreach (['insert', 'update'] as $event) {
+                    DB::unprepared("CREATE TRIGGER {$name}_{$event} BEFORE " . strtoupper($event) . " ON {$table} "
+                        . 'WHEN NOT (' . str_replace('{c}', 'NEW.', $sqliteValid) . ") BEGIN SELECT RAISE(ABORT, '{$name}'); END");
+                }
 
-            return;
+                continue;
+            }
+            DB::statement("ALTER TABLE {$table} ADD CONSTRAINT {$name} CHECK (" . str_replace('{c}', '', $valid) . ')');
         }
-        DB::statement("ALTER TABLE {$table} ADD CONSTRAINT " . self::CHECK
-            . ' CHECK (reserved_qty > 0 AND consumed_qty >= 0 AND released_qty >= 0 AND consumed_qty + released_qty <= reserved_qty)');
+    }
+
+    /** @return array<string, array{string, string, string}> name => [table, valid condition, SQLite condition (REAL tolerance)] */
+    private function checks(): array
+    {
+        $totals = '{c}reserved_qty > 0 AND {c}consumed_qty >= 0 AND {c}released_qty >= 0 AND {c}consumed_qty + {c}released_qty <= {c}reserved_qty';
+        // Polymorphic scope: warehouse => inv_organizations.id, rack => inv_storage_locations.id.
+        $scope = "{c}scope_type IN ('warehouse', 'rack')";
+
+        return [
+            self::CHECK => ['inv_reservations', $totals, str_replace('<= {c}reserved_qty', '<= {c}reserved_qty + 0.0000005', $totals)],
+            'inv_cost_layer_scope_check' => ['inv_cost_layers', $scope, $scope],
+            'inv_stock_card_scope_check' => ['inv_stock_cards', $scope, $scope],
+            'inv_cost_adjustment_scope_check' => ['inv_cost_adjustments', $scope, $scope],
+            'inv_stock_lock_scope_check' => ['inv_stock_locks', $scope, $scope],
+        ];
     }
 
     public function down(): void
     {
-        $table = DB::getTablePrefix() . 'inv_reservations';
-        if (DB::getDriverName() === 'sqlite') {
-            DB::unprepared("DROP TRIGGER IF EXISTS {$table}_totals_insert");
-            DB::unprepared("DROP TRIGGER IF EXISTS {$table}_totals_update");
-        } else {
-            DB::statement("ALTER TABLE {$table} DROP CONSTRAINT " . self::CHECK);
+        foreach ($this->checks() as $name => [$table]) {
+            if (DB::getDriverName() === 'sqlite') {
+                DB::unprepared("DROP TRIGGER IF EXISTS {$name}_insert");
+                DB::unprepared("DROP TRIGGER IF EXISTS {$name}_update");
+            } else {
+                DB::statement('ALTER TABLE ' . DB::getTablePrefix() . "{$table} DROP CONSTRAINT {$name}");
+            }
         }
         // SQLite can only drop a foreign key by its columns; the other drivers need the name.
         $sqlite = DB::getDriverName() === 'sqlite';

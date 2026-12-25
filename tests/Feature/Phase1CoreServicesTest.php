@@ -1,21 +1,21 @@
 <?php
 
-use ESolution\Inventory\Enums\DocumentStatus;
-use ESolution\Inventory\Models\AuditTrail;
-use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Contracts\ItemRepository;
 use ESolution\Inventory\Contracts\LedgerRepository;
 use ESolution\Inventory\Contracts\ReservationRepository;
 use ESolution\Inventory\DTO\DocumentData;
 use ESolution\Inventory\DTO\LineData;
+use ESolution\Inventory\Enums\DocumentStatus;
+use ESolution\Inventory\Models\AuditTrail;
+use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\Item;
-use ESolution\Inventory\Services\InventoryManager;
 use ESolution\Inventory\Models\PolicyOverride;
 use ESolution\Inventory\Services\ConfigurationDepthResolver;
 use ESolution\Inventory\Services\CostingMethodResolver;
-use Illuminate\Support\Facades\DB;
+use ESolution\Inventory\Services\InventoryManager;
 use ESolution\Inventory\Services\PolicyEngine;
 use ESolution\Inventory\Services\WorkflowEngine;
+use Illuminate\Support\Facades\DB;
 
 beforeEach(function (): void {
     $this->installInventorySchema();

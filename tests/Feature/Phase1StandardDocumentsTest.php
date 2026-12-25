@@ -58,13 +58,19 @@ it('rejects recalled or blocked batches on outbound posting', function (string $
         'id' => 21, 'item_id' => 1, 'batch_no' => 'HELD', 'status' => 'available', 'created_at' => now(), 'updated_at' => now(),
     ]);
     app(InventoryManager::class)->post(new DocumentData(
-        type: 'purchase_receipt', organizationId: 1, trxDate: '2026-08-01', externalId: 'HELD-GR',
+        type: 'purchase_receipt',
+        organizationId: 1,
+        trxDate: '2026-08-01',
+        externalId: 'HELD-GR',
         lines: [new LineData(1, 1, 1, 2, unitCost: 5, batchId: 21)],
     ));
     DB::table('inv_batches')->where('id', 21)->update(['status' => $status]);
 
     expect(fn() => app(InventoryManager::class)->post(new DocumentData(
-        type: 'goods_issue', organizationId: 1, trxDate: '2026-08-31', externalId: 'HELD-ISSUE',
+        type: 'goods_issue',
+        organizationId: 1,
+        trxDate: '2026-08-31',
+        externalId: 'HELD-ISSUE',
         lines: [new LineData(1, 1, 1, 1, batchId: 21)],
     )))->toThrow(DomainException::class, 'not available for issue')
         ->and(StockLedger::query()->where('direction', 'out')->count())->toBe(0);

@@ -145,7 +145,11 @@ it('reverses rack-scoped average-cost and batch-tracked documents by restoring t
     DB::table('inv_items')->where('id', 1)->update(['tracking' => json_encode(['batch_required_on_receipt' => true])]);
     DB::table('inv_batches')->insert(['id' => 70, 'item_id' => 1, 'batch_no' => 'B70', 'status' => 'available', 'created_at' => now(), 'updated_at' => now()]);
     $post = fn(string $type, float $qty, ?float $cost, string $key) => app(InventoryManager::class)->post(new DocumentData(
-        $type, 1, '2026-09-01', [new LineData(1, 1, 1, $qty, 10, unitCost: $cost, batchId: 70)], $key,
+        $type,
+        1,
+        '2026-09-01',
+        [new LineData(1, 1, 1, $qty, 10, unitCost: $cost, batchId: 70)],
+        $key,
     ));
     $post('purchase_receipt', 10, 40, 'REV-AVG-1');
     $second = $post('purchase_receipt', 10, 60, 'REV-AVG-2');
