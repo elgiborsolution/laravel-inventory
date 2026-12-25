@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.1.1] - 2026-12-25
+
+### Fixed
+- Bundled vertical modules (`packages/*`) now require Core `^3.0`; they still declared `^2.0`, contradicting Core 3.x.
+- `tools/distribute.py` accepts any major release tag and checks modules against that major; it rejected every 3.x tag, so the Composer catalog could not be published.
+- `dev-main` branch alias is `3.x-dev`; installation guide says 3.x.
+
 ## [3.1.0] - 2026-12-25
 
 Release-gate pass for the Core scope (Phases 0–4). Every checked item in

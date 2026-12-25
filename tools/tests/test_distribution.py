@@ -91,6 +91,10 @@ class DistributionTest(unittest.TestCase):
                 subprocess.run(["git", "tag", "v2.0.4"], check=True)
                 with self.assertRaisesRegex(ValueError, "require Core"):
                     distribution.build("v2.0.4", "example/inventory", root / "invalid")
+                # Modules still pinned to the previous major must block a new-major release.
+                subprocess.run(["git", "tag", "3.0.0", "v2.0.3"], check=True)
+                with self.assertRaisesRegex(ValueError, r"require Core \^3\.0"):
+                    distribution.build("3.0.0", "example/inventory", root / "next-major")
             finally:
                 os.chdir(previous)
 

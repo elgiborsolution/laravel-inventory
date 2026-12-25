@@ -1,6 +1,6 @@
 # Panduan instalasi project baru dan project yang sudah berjalan
 
-Panduan ini memasang Inventory Core versi 2.x dan sembilan modul opsional dari
+Panduan ini memasang Inventory Core versi 3.x dan sembilan modul opsional dari
 satu repo, melalui distribusi online atau checkout lokal untuk pengembangan.
 Jalankan perintah Composer dan Artisan di root aplikasi
 Laravel tujuan (direktori yang memiliki `artisan`), bukan di direktori package.
