@@ -82,7 +82,7 @@ test('database restricts polymorphic costing and lock scopes to warehouse or rac
     expect(fn() => DB::table('inv_stock_cards')->insert(['item_id' => 1, 'scope_type' => 'zone', 'scope_id' => 1, 'as_of' => '2026-08-31'] + $now))
         ->toThrow(QueryException::class)
         ->and(fn() => DB::table('inv_stock_locks')->insert(['item_id' => 1, 'scope_type' => 'bin', 'scope_id' => 1] + $now))->toThrow(QueryException::class)
-        ->and(fn() => DB::table('inv_cost_layers')->insert(['item_id' => 1, 'scope_type' => 'Warehouse', 'scope_id' => 1, 'received_qty' => 1,
+        ->and(fn() => DB::table('inv_cost_layers')->insert(['item_id' => 1, 'scope_type' => 'shelf', 'scope_id' => 1, 'received_qty' => 1,
             'remaining_qty' => 1, 'unit_cost' => 1, 'received_at' => now()] + $now))->toThrow(QueryException::class);
 
     DB::table('inv_stock_cards')->insert(['item_id' => 1, 'scope_type' => 'rack', 'scope_id' => 1, 'as_of' => '2026-08-31'] + $now);
