@@ -26,11 +26,6 @@ jobs:
       matrix:
         include:
           - php: '8.2'
-            laravel: '11'
-            testbench: '^9.0'
-            pest: '^3.8'
-            larastan: '^2.11'
-          - php: '8.2'
             laravel: '12'
             testbench: '^10.0'
             pest: '^3.8'
@@ -57,13 +52,6 @@ jobs:
           "pestphp/pest:${{ matrix.pest }}"
           "larastan/larastan:${{ matrix.larastan }}"
 
-      # Use the latest Laravel 11 patch line; do not exempt advisories fixed there.
-      - name: Configure Laravel 11 legacy compatibility testing
-        if: matrix.laravel == '11'
-        run: |
-          composer require --dev --no-update "laravel/framework:^11.57"
-          composer config --json audit.ignore '{"PKSA-d5tc-s1qs-h781":{"apply":"block","reason":"Laravel 11 compatibility CI only; not a production exception."},"PKSA-m5cs-t1y6-qpcs":{"apply":"block","reason":"Laravel 11 compatibility CI only; not a production exception."},"PKSA-3r5d-mb8f-1qw9":{"apply":"block","reason":"Laravel 11 compatibility CI only; not a production exception."},"PKSA-mdq4-51ck-6kdq":{"apply":"block","reason":"Laravel 11 compatibility CI only; not a production exception."}}'
-
       - name: Install dependencies
         run: composer update --prefer-dist --no-interaction --no-progress
 
@@ -71,13 +59,7 @@ jobs:
         run: composer validate --strict
 
       - name: Audit dependencies
-        id: audit
-        continue-on-error: ${{ matrix.laravel == '11' && !startsWith(github.ref, 'refs/tags/') }}
         run: composer audit --locked
-
-      - name: Report legacy compatibility audit findings
-        if: matrix.laravel == '11' && steps.audit.outcome == 'failure'
-        run: echo "::warning::Legacy dependency audit failed. This job checks compatibility only; release-tag audits remain blocking."
 
       - name: Test
         run: composer test

@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format follows
   Stock Card, approval resume) and a MySQL/PostgreSQL CI job; the test harness
   supports `INVENTORY_TEST_DRIVER=pgsql`.
 
+### Removed
+- Laravel 11 support (all 11.x releases carry security advisories); requires
+  Laravel 12 or 13 and PHP ^8.2.
+
 ### Changed (breaking)
 - See README "Upgrading": UOM conversion, reservation-aware issues, and
   post-commit accounting semantics.

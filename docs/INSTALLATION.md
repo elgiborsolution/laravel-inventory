@@ -512,7 +512,7 @@ publish agar nilai konfigurasi modul baru tersedia pada proses berikutnya.
 | Katalog online 404 | Aktifkan deployment atau hapus entri katalog dan gunakan rilis Packagist yang tersedia. |
 | Modul tetap tidak aktif | Periksa file config pada host, cache, registrasi manual, dan proses worker lama. |
 | Migration pending | Jalankan `migrate` setelah publish, dengan meninjau migration lain yang pending. |
-| Composer menolak versi Laravel host | Gunakan Laravel 11, 12, atau 13 dengan versi PHP yang sesuai. |
+| Composer menolak versi Laravel host | Gunakan Laravel 12 atau 13 dengan versi PHP yang sesuai. |
 | Accounting menolak operasi modul | Periksa batasan Manufacturing/Food/Automotive di bagian 7. |
 
 ## 10. Maintainer: rilis bundle dari satu repo

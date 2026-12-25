@@ -10,7 +10,7 @@ a General Ledger and does not own journal tables.
 
 ## Installation
 
-Requires **Laravel 11, 12, or 13** and PHP **8.2 or later** for Core and all nine modules. The selected Laravel
+Requires **Laravel 12 or 13** and PHP **8.2 or later** for Core and all nine modules. The selected Laravel
 version and other dependencies may require a newer PHP version.
 
 Core now bundles all nine modules with runtime autoload. Install Core once;
@@ -196,6 +196,8 @@ applications that expose inventory endpoints must authorize them with
 
 ### Unreleased (3.0)
 
+- **Laravel 11 support dropped** (every 11.x release is blocked by security
+  advisories). Requires Laravel 12 or 13, PHP ^8.2.
 - **Units of measure are converted.** Lines in a non-base UOM are posted to the
   ledger, cost layers and Stock Card in base units (`qty × factor`, unit cost
   `÷ factor`) using `inv_uom_conversions` (direct or inverse row). Stock lines
