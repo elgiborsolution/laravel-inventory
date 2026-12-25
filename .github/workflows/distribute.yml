@@ -41,13 +41,19 @@ jobs:
           coverage: none
       - name: Require successful CI for this commit
         shell: bash
+        timeout-minutes: 35
         run: |
           commit=$(git rev-parse HEAD)
-          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$commit&event=push&status=success" --jq '.total_count')
-          if [ "$count" -eq 0 ]; then
-            echo '::error::No successful push CI for this commit. Retry this workflow after CI passes.'
-            exit 1
-          fi
+          # Releases are published while tag CI is still running: wait up to 30 min.
+          for attempt in $(seq 1 60); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$commit&event=push&status=success" --jq '.total_count')
+            [ "$count" -gt 0 ] && exit 0
+            pending=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$commit&event=push" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+            [ "$pending" -eq 0 ] && [ "$attempt" -gt 2 ] && break
+            sleep 30
+          done
+          echo '::error::No successful push CI for this commit. Retry this workflow after CI passes.'
+          exit 1
       - name: Enforce existing release blockers
         run: php tools/release-preflight.php
       - name: Test distribution tooling
