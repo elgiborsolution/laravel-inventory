@@ -4,6 +4,7 @@ namespace ESolution\InventoryRetail\Models;
 
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\StorageLocation;
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -19,9 +20,7 @@ final class ConsignmentTerm extends Model
 
     protected $guarded = [];
 
-    protected $casts = [
-        'is_active' => 'boolean',
-    ];
+    protected $casts = ['is_active' => 'boolean', 'reference_unit_cost' => DecimalCast::class];
 
     public function item(): BelongsTo
     {

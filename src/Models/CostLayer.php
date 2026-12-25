@@ -2,16 +2,23 @@
 
 namespace ESolution\Inventory\Models;
 
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Decimal columns: strings on MySQL/PostgreSQL, floats on SQLite; the package writes 6-decimal strings.
+ * Decimal columns are cast to 6-decimal strings on every driver (DecimalCast).
  *
- * @property string|float $remaining_qty
+ * @property string $remaining_qty
  */
 class CostLayer extends Model
 {
     protected $table = 'inv_cost_layers';
     protected $guarded = [];
-    protected $casts = ['received_at' => 'datetime','is_negative' => 'boolean'];
+    protected $casts = [
+        'received_at' => 'datetime',
+        'is_negative' => 'boolean',
+        'received_qty' => DecimalCast::class,
+        'remaining_qty' => DecimalCast::class,
+        'unit_cost' => DecimalCast::class,
+    ];
 }

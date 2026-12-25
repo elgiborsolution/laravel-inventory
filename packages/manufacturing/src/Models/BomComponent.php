@@ -2,12 +2,15 @@
 
 namespace ESolution\InventoryManufacturing\Models;
 
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class BomComponent extends Model
 {
     protected $table = 'invm_bom_components';
+
+    protected $casts = ['qty' => DecimalCast::class];
 
     protected $guarded = [];
 

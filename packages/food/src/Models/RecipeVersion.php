@@ -2,6 +2,7 @@
 
 namespace ESolution\InventoryFood\Models;
 
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -16,6 +17,7 @@ class RecipeVersion extends Model
         'effective_from' => 'date',
         'effective_to' => 'date',
         'published_at' => 'datetime',
+        'output_qty' => DecimalCast::class,
     ];
 
     public function recipe(): BelongsTo

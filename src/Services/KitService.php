@@ -95,7 +95,8 @@ final class KitService
             }
             $components[] = [
                 'item' => $item,
-                'per_kit' => Decimal::mul($row->qty, $item->baseUnitsPer((int) $row->uom_id)),
+                // Kept at intermediate scale: rounding happens once, after multiplying by the kit quantity.
+                'per_kit' => Decimal::mul($row->qty, $item->baseUnitsPer((int) $row->uom_id), Decimal::INTERMEDIATE_SCALE),
                 'cost_share' => $row->cost_share === null ? '1' : self::decimal($row->cost_share),
             ];
         }

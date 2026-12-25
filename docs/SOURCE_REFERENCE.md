@@ -124,8 +124,8 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `submit(string $module, string $approvableType, string $approvableId, string|int $workflowId, string|int $ruleId, array $metadata, ?string $tenantId): void`
 - [ESolution\Inventory\Contracts\CostingDriver](../src/Contracts/CostingDriver.php)
   - `method(): ESolution\Inventory\Enums\ValuationMethod`
-  - `issue(array $layers, float $quantity): ESolution\Inventory\DTO\CostingResult`
-  - `receipt(float $currentQuantity, float $currentValue, float $quantity, float $unitCost): ESolution\Inventory\DTO\CostingResult`
+  - `issue(array $layers, string $quantity): ESolution\Inventory\DTO\CostingResult`
+  - `receipt(string $currentQuantity, string $currentValue, string $quantity, string $unitCost): ESolution\Inventory\DTO\CostingResult`
 - [ESolution\Inventory\Contracts\DocumentTypeRegistry](../src/Contracts/DocumentTypeRegistry.php)
   - `register(string $type, ESolution\Inventory\Support\DocumentTypeDefinition $definition): void`
   - `get(string $type): ESolution\Inventory\Support\DocumentTypeDefinition`

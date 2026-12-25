@@ -2,22 +2,28 @@
 
 namespace ESolution\Inventory\Models;
 
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * Decimal columns: strings on MySQL/PostgreSQL, floats on SQLite; the package writes 6-decimal strings.
+ * Decimal columns are cast to 6-decimal strings on every driver (DecimalCast).
  *
  * @property-read Document $document
- * @property string|float $qty
+ * @property string $qty
  * @property string|float|null $unit_cost
  */
 class DocumentLine extends Model
 {
     protected $table = 'inv_document_lines';
     protected $guarded = [];
-    protected $casts = ['meta' => 'array'];
+    protected $casts = [
+        'meta' => 'array',
+        'qty' => DecimalCast::class,
+        'qty_bonus' => DecimalCast::class,
+        'unit_cost' => DecimalCast::class,
+    ];
     public function document(): BelongsTo
     {
         return $this->belongsTo(Document::class);

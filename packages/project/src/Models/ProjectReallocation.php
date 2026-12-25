@@ -2,12 +2,15 @@
 
 namespace ESolution\InventoryProject\Models;
 
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ProjectReallocation extends Model
 {
     protected $table = 'invp_project_reallocations';
+
+    protected $casts = ['qty' => DecimalCast::class];
 
     protected $guarded = [];
 

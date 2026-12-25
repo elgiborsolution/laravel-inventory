@@ -324,11 +324,11 @@ not `===` or float casts.
     `LocationInventory::quantity()` and `LocationCandidates::occupiedQty()`/`itemQty()`,
     Manufacturing `BomComponentData::$qty`/`ProductionOrderData::$plannedQty`, Food
     `RecipeComponentData::$qty`/`RecipeBatchData::$plannedQty`.
-  The bundled modules' models no longer cast decimal columns to `float` (BOM/Recipe
-  versions and components, Production Orders and variances, Recipe batches, WMS tasks,
-  LPN contents, replenishment rules, location profiles, consignment terms and
-  settlements, Project reallocations): those attributes are the raw database value
-  (numeric string on MySQL/PostgreSQL).
+  Decimal model attributes (Core ledgers, layers, document lines, stock cards,
+  reservations, locks, kit components, reorder rules, and the bundled modules' BOM/Recipe,
+  Production Order, WMS, consignment and Project models) are cast with
+  `ESolution\Inventory\Support\DecimalCast`: 6-decimal strings on every driver,
+  SQLite included (previously floats there, and `float` casts in the bundled modules).
   A subclass that overrides `Item::baseUnitsPer()`/`toBaseQty()` with a `float` return
   type must change it to `string`.
 - **Inputs accept `int|float|string`.** `LineData`, `ReservationConsumptionData`,
@@ -337,11 +337,14 @@ not `===` or float casts.
   pass strings for exact values (a float such as `123456789012.345678` has already lost
   digits). Non-numeric strings, NaN, INF and scientific notation (`1e5`) are rejected.
 - `ReservationRepository::activeRemaining()` now returns `int|float|string`; existing
-  implementations returning `float` stay valid. `CostingDriver` keeps its `float`
-  parameters; the bundled drivers also accept strings.
-- Idempotency hashes of documents posted with int/float values are unchanged, so retries of
-  documents posted before the upgrade still match. A retry that switches the same values to
-  strings is a different payload.
+  implementations returning `float` stay valid.
+- `CostingDriver::issue()`/`receipt()` take numeric strings (`string $quantity`, etc.)
+  instead of `float`. A custom driver must change those parameter types to `string` (or a
+  wider `int|float|string`) and should compute with `Decimal`/bcmath.
+- Idempotency hashes use canonical 6-decimal strings, so `5`, `5.0`, `'5'` and
+  `'5.000000'` are the same payload. Hashes of documents and reservation consumptions
+  posted under 3.x change: let in-flight retries finish (or abandon them) before
+  upgrading, or a retry spanning the upgrade is rejected as a different payload.
 - An issue that empties a costing pool now takes the pool's exact remaining value (FIFO
   included, previously average costing only), so a pool at quantity 0 is worth exactly 0.
   Receipt ledger amounts are the exact `qty × unitCost`; the layer unit cost is that amount

@@ -3,6 +3,7 @@
 namespace ESolution\InventoryManufacturing\Models;
 
 use ESolution\Inventory\Models\Document;
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -16,6 +17,10 @@ class ProductionOrder extends Model
     protected $casts = [
         'completed_at' => 'datetime',
         'meta' => 'array',
+        'planned_qty' => DecimalCast::class,
+        'actual_output_qty' => DecimalCast::class,
+        'actual_component_cost' => DecimalCast::class,
+        'output_unit_cost' => DecimalCast::class,
     ];
 
     public function bomVersion(): BelongsTo

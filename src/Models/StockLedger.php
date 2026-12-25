@@ -3,6 +3,7 @@
 namespace ESolution\Inventory\Models;
 
 use ESolution\Inventory\Support\Decimal;
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,6 +12,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class StockLedger extends Model
 {
     protected $table = 'inv_stock_ledgers';
+
+    protected $casts = [
+        'qty' => DecimalCast::class,
+        'qty_bonus' => DecimalCast::class,
+        'unit_cost' => DecimalCast::class,
+        'amount' => DecimalCast::class,
+    ];
     protected $guarded = [];
     public function documentLine(): BelongsTo
     {

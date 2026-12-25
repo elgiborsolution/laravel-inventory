@@ -15,10 +15,7 @@ final class ReservationConsumptionData implements \JsonSerializable
     public function jsonSerialize(): array
     {
         $values = get_object_vars($this);
-        // Idempotency hash only: an int hashes as a float, as when qty was float-typed (pre-4.0 documents).
-        if (is_int($values['qty'])) {
-            $values['qty'] = (float) $values['qty'];
-        }
+        $values['qty'] = LineData::canonical($values['qty']);
 
         return $values;
     }

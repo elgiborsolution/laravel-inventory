@@ -3,18 +3,25 @@
 namespace ESolution\Inventory\Models;
 
 use ESolution\Inventory\Support\Decimal;
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * Decimal columns: strings on MySQL/PostgreSQL, floats on SQLite; the package writes 6-decimal strings.
+ * Decimal columns are cast to 6-decimal strings on every driver (DecimalCast).
  *
- * @property string|float $consumed_qty
- * @property string|float $released_qty
+ * @property string $consumed_qty
+ * @property string $released_qty
  */
 class Reservation extends Model
 {
     protected $table = 'inv_reservations';
+
+    protected $casts = [
+        'reserved_qty' => DecimalCast::class,
+        'consumed_qty' => DecimalCast::class,
+        'released_qty' => DecimalCast::class,
+    ];
     protected $guarded = [];
 
     public function consumptions(): HasMany

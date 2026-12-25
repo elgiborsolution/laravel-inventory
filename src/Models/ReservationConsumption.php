@@ -2,6 +2,7 @@
 
 namespace ESolution\Inventory\Models;
 
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -13,7 +14,7 @@ final class ReservationConsumption extends Model
 
     protected $guarded = [];
 
-    protected $casts = ['created_at' => 'datetime'];
+    protected $casts = ['created_at' => 'datetime', 'qty' => DecimalCast::class];
 
     public function reservation(): BelongsTo
     {

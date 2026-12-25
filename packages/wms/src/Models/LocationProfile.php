@@ -4,6 +4,7 @@ namespace ESolution\InventoryWms\Models;
 
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\StorageLocation;
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -16,6 +17,7 @@ class LocationProfile extends Model
     protected $casts = [
         'put_away_enabled' => 'boolean',
         'picking_enabled' => 'boolean',
+        'capacity_qty' => DecimalCast::class,
     ];
 
     public function location(): BelongsTo

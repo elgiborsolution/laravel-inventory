@@ -197,14 +197,14 @@ it('absorbs rounding and includes free units without duplicating revenue', funct
         ->and(array_sum(array_column($rows, 'cogs')))->toBe(1.0);
 });
 
-it('retains the legacy idempotency payload when no pricing fields are provided', function (): void {
+it('hashes the canonical decimal payload and omits absent pricing fields', function (): void {
     $data = new DocumentData('purchase_receipt', 1, '2026-10-01', [new LineData(1, 1, 1, 10, unitCost: 4)], externalId: 'LEGACY');
     $document = app(InventoryManager::class)->post($data);
     $payload = get_object_vars($data);
-    // Before 3.2 the quantity/money properties were float-typed, so ints were hashed as floats.
-    $oldLine = ['itemId' => 1, 'uomId' => 1, 'warehouseId' => 1, 'qty' => 10.0, 'storageLocationId' => null, 'qtyBonus' => 0.0,
-        'unitCost' => 4.0, 'batchId' => null, 'serialId' => null, 'meta' => []];
-    $payload['lines'] = [$oldLine];
+    // Since 4.0 numeric fields hash as 6-decimal strings; zero discount with no price is left out.
+    $line = ['itemId' => 1, 'uomId' => 1, 'warehouseId' => 1, 'qty' => '10.000000', 'storageLocationId' => null, 'qtyBonus' => '0.000000',
+        'unitCost' => '4.000000', 'batchId' => null, 'serialId' => null, 'meta' => []];
+    $payload['lines'] = [$line];
     expect($document->idempotency_hash)->toBe(hash('sha256', json_encode($payload, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)))
         ->and(json_decode(json_encode($data->lines[0]), true))->not->toHaveKey('transactionPrice');
 });

@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
   or float casts; JSON output carries strings.
 - Inputs accept `int|float|string`; pass strings for exact values. NaN, INF, scientific notation and
   non-numbers are rejected.
+- Decimal model attributes are 6-decimal strings on every driver (`DecimalCast`), SQLite included.
+- Custom `CostingDriver` implementations must take `string` (numeric-string) parameters instead of `float`.
+- Idempotency hashes are computed from canonical 6-decimal strings (`5` = `5.0` = `'5.000000'`); hashes of
+  3.x postings change, so finish in-flight retries before upgrading.
 - Bundled modules require Core `^4.0`; `dev-main` is `4.x-dev`.
 - Details in README "Upgrading → 4.0".
 
@@ -31,6 +35,8 @@ All notable changes to this project are documented here. The format follows
 - An issue that empties a FIFO pool takes the remaining value, so a pool at quantity 0 is worth exactly 0
   (blended bonus receipts could leave `-0.000001`); bonus quantity split across layers no longer drifts.
 - Reversals re-post the original ledger amounts exactly.
+- Kit components with an inverse UOM factor are multiplied by the kit quantity before rounding
+  (factor 1/3, 3 kits issue 1.000000, not 0.999999).
 
 ## [3.1.1] - 2026-12-25
 

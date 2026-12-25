@@ -46,7 +46,7 @@ function manufacturingReceipt(int $itemId, int|float|string $qty, int|float|stri
     ));
 }
 
-function activatedManufacturingBom(string $code, int $outputItemId, int $componentItemId = 1, float $componentQty = 2): BomVersion
+function activatedManufacturingBom(string $code, int $outputItemId, int $componentItemId = 1, int|float|string $componentQty = 2): BomVersion
 {
     $service = app(BomService::class);
     $bom = $service->create($code, $code . ' BOM', $outputItemId);
@@ -277,4 +277,13 @@ test('production cost rolls up a large IDR component cost without losing digits'
         ->and(Decimal::of($completed->output_unit_cost))->toBe('123456789.123457')
         ->and(Decimal::of($receiptLedger->amount))->toBe('370370367.370371')
         ->and(Decimal::of($completed->variances->firstWhere('type', 'yield')->amount))->toBe('0.000000');
+});
+
+test('Manufacturing decimal attributes are 6-decimal strings on every driver', function (): void {
+    $version = activatedManufacturingBom('DEC-CAST', 3, componentQty: '0.5');
+    $order = manufacturingOrder('MO-DEC-CAST', $version->id, 3);
+
+    expect($order->refresh()->planned_qty)->toBe('3.000000')
+        ->and($version->refresh()->output_qty)->toBe('1.000000')
+        ->and($version->components()->firstOrFail()->qty)->toBe('0.500000');
 });

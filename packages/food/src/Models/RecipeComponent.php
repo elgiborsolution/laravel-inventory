@@ -4,12 +4,15 @@ namespace ESolution\InventoryFood\Models;
 
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\Uom;
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class RecipeComponent extends Model
 {
     protected $table = 'invf_recipe_components';
+
+    protected $casts = ['qty' => DecimalCast::class];
 
     protected $guarded = [];
 
