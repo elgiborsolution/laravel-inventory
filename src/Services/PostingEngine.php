@@ -6,6 +6,7 @@ use ESolution\Inventory\Bridges\Support\TenantResolver;
 use ESolution\Inventory\Contracts\AccountingBridge;
 use ESolution\Inventory\Contracts\ApprovalBridge;
 use ESolution\Inventory\Contracts\DocumentTypeRegistry;
+use ESolution\Inventory\Contracts\LedgerRepository;
 use ESolution\Inventory\Contracts\MovementPolicyRegistry;
 use ESolution\Inventory\Contracts\OwnershipNeutralMovementPolicy;
 use ESolution\Inventory\Contracts\ValidatesAccountingPosting;
@@ -48,6 +49,7 @@ final class PostingEngine
         private readonly TrackingPolicy $tracking,
         private readonly CostingMethodResolver $costingMethods,
         private readonly StockLockService $locks,
+        private readonly LedgerRepository $ledger,
     ) {}
 
     public function post(DocumentData $data): Document
@@ -800,7 +802,7 @@ final class PostingEngine
         float $bonusQuantity = 0.0,
         ?float $amount = null,
     ): void {
-        StockLedger::create([
+        $this->ledger->append([
             'document_line_id' => $line->getKey(),
             'item_id' => $line->item_id,
             'warehouse_id' => $line->warehouse_id,

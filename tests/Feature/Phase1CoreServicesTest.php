@@ -3,7 +3,13 @@
 use ESolution\Inventory\Enums\DocumentStatus;
 use ESolution\Inventory\Models\AuditTrail;
 use ESolution\Inventory\Models\Document;
+use ESolution\Inventory\Contracts\ItemRepository;
+use ESolution\Inventory\Contracts\LedgerRepository;
+use ESolution\Inventory\Contracts\ReservationRepository;
+use ESolution\Inventory\DTO\DocumentData;
+use ESolution\Inventory\DTO\LineData;
 use ESolution\Inventory\Models\Item;
+use ESolution\Inventory\Services\InventoryManager;
 use ESolution\Inventory\Models\PolicyOverride;
 use ESolution\Inventory\Services\ConfigurationDepthResolver;
 use ESolution\Inventory\Services\CostingMethodResolver;
@@ -116,4 +122,33 @@ it('posts with the costing method resolved for the line location', function (): 
 
     // Moving average 45000; FIFO would have taken 5 @ 40000.
     expect((float) DB::table('inv_stock_ledgers')->where('direction', 'out')->sum('amount'))->toBe(225000.0);
+});
+
+it('binds Item, Ledger and Reservation repositories and the Ledger contract has no update or delete operation', function (): void {
+    $methods = array_map(fn(ReflectionMethod $method): string => $method->getName(), (new ReflectionClass(LedgerRepository::class))->getMethods());
+
+    expect($methods)->toBe(['append', 'movements', 'valuation'])
+        ->and(app(LedgerRepository::class))->toBeInstanceOf(LedgerRepository::class)
+        ->and(app(ItemRepository::class)->find(1)->sku)->toBe('STOCK-1')
+        ->and(app(ReservationRepository::class))->toBeInstanceOf(ReservationRepository::class);
+});
+
+it('queries scoped ledger movements and valuation for warehouse and rack scopes', function (): void {
+    DB::table('inv_storage_locations')->insert([
+        'id' => 10, 'organization_id' => 1, 'type' => 'rack', 'code' => 'R-10', 'name' => 'R10', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $manager = app(InventoryManager::class);
+    $manager->post(new DocumentData('purchase_receipt', 1, '2026-08-01', [new LineData(1, 1, 1, 10, 10, unitCost: 5)], 'Q-GR-1'));
+    $manager->post(new DocumentData('purchase_receipt', 1, '2026-08-10', [new LineData(1, 1, 1, 4, unitCost: 6)], 'Q-GR-2'));
+    $manager->post(new DocumentData('goods_issue', 1, '2026-08-20', [new LineData(1, 1, 1, 3, 10)], 'Q-GI'));
+
+    $movements = $manager->movements(1, 'warehouse', 1);
+    expect(array_column($movements, 'direction'))->toBe(['in', 'in', 'out'])
+        ->and(array_column($movements, 'trx_date'))->toBe(['2026-08-01', '2026-08-10', '2026-08-20'])
+        ->and($manager->movements(1, 'warehouse', 1, '2026-08-05', '2026-08-15'))->toHaveCount(1)
+        ->and($manager->movements(1, 'rack', 10))->toHaveCount(2)
+        ->and($manager->valuation('warehouse', 1))->toBe([['item_id' => 1, 'qty' => 11.0, 'value' => 59.0]])
+        ->and($manager->valuation('rack', 10, 1))->toBe([['item_id' => 1, 'qty' => 7.0, 'value' => 35.0]])
+        ->and($manager->availability(1, 1)->onHandQty)->toBe(11.0)
+        ->and(fn() => $manager->valuation('zone', 1))->toThrow(InvalidArgumentException::class);
 });

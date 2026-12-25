@@ -3,7 +3,7 @@
 namespace ESolution\Inventory\Services;
 
 use ESolution\Inventory\DTO\StockAvailability;
-use ESolution\Inventory\Models\Reservation;
+use ESolution\Inventory\Contracts\ReservationRepository;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Models\StockLock;
 
@@ -22,12 +22,7 @@ final class StockAvailabilityService
             ->where('warehouse_id', $warehouseId)
             ->where('direction', 'out')
             ->sum('qty');
-        $reserved = (float) Reservation::query()
-            ->where('item_id', $itemId)
-            ->where('warehouse_id', $warehouseId)
-            ->where('status', 'active')
-            ->selectRaw('COALESCE(SUM(reserved_qty - consumed_qty - released_qty), 0) AS aggregate')
-            ->value('aggregate');
+        $reserved = app(ReservationRepository::class)->activeRemaining($itemId, $warehouseId);
         $locked = (float) StockLock::query()->activeFor($itemId, $warehouseId)->where('mode', 'quantity')->sum('locked_qty');
 
         return new StockAvailability($in - $out, $reserved, $locked);

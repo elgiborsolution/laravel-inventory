@@ -3,6 +3,7 @@
 namespace ESolution\Inventory\Services;
 
 use ESolution\Inventory\Contracts\DocumentTypeRegistry;
+use ESolution\Inventory\Contracts\ReservationRepository;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\Item;
@@ -15,6 +16,7 @@ class ReservationService
     public function __construct(
         private readonly StockAvailabilityService $availability,
         private readonly DocumentTypeRegistry $documentTypes,
+        private readonly ReservationRepository $repository,
     ) {}
 
     public function reserve(
@@ -46,7 +48,7 @@ class ReservationService
                 throw new \DomainException('Insufficient available stock for reservation.');
             }
 
-            return Reservation::create([
+            return $this->repository->create([
                 'item_id' => $itemId,
                 'warehouse_id' => $warehouseId,
                 'source_type' => $sourceType,
@@ -60,7 +62,7 @@ class ReservationService
     public function release(int $id, ?float $qty = null): Reservation
     {
         return DB::transaction(function () use ($id, $qty): Reservation {
-            $reservation = Reservation::query()->lockForUpdate()->findOrFail($id);
+            $reservation = $this->repository->lockForUpdate($id);
             $amount = $qty ?? $reservation->remaining_qty;
             if ($amount <= 0 || $amount > $reservation->remaining_qty) {
                 throw new \DomainException('Invalid reservation release quantity.');
@@ -77,7 +79,7 @@ class ReservationService
     public function consume(int $id, float $qty, string $key, ?int $lineId = null): Reservation
     {
         return DB::transaction(function () use ($id, $qty, $key, $lineId): Reservation {
-            $reservation = Reservation::query()->lockForUpdate()->findOrFail($id);
+            $reservation = $this->repository->lockForUpdate($id);
             $this->validateConsumptionInput($qty, $key);
 
             $existing = ReservationConsumption::query()

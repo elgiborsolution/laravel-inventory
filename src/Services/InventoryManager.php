@@ -2,6 +2,7 @@
 
 namespace ESolution\Inventory\Services;
 
+use ESolution\Inventory\Contracts\LedgerRepository;
 use ESolution\Inventory\DTO\DocumentData;
 use ESolution\Inventory\DTO\ReversalRequest;
 use ESolution\Inventory\DTO\StockAvailability;
@@ -65,6 +66,18 @@ final class InventoryManager
     public function stockCard(int $itemId, int $warehouseId, ?int $storageLocationId = null): array
     {
         return app(StockCardReport::class)->forItem($itemId, $warehouseId, $storageLocationId);
+    }
+
+    /** @return list<array<string, mixed>> Ledger movements for an item in a warehouse/rack scope. */
+    public function movements(int $itemId, string $scopeType, int $scopeId, ?string $fromDate = null, ?string $toDate = null): array
+    {
+        return app(LedgerRepository::class)->movements($itemId, $scopeType, $scopeId, $fromDate, $toDate);
+    }
+
+    /** @return list<array{item_id: int, qty: float, value: float}> */
+    public function valuation(string $scopeType, int $scopeId, ?int $itemId = null): array
+    {
+        return app(LedgerRepository::class)->valuation($scopeType, $scopeId, $itemId);
     }
 
     public function lock(int $itemId, string $scopeType, int $scopeId, float $qty, ?string $reason = null, ?\DateTimeInterface $expiresAt = null): StockLock

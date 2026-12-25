@@ -86,6 +86,9 @@ final class InventoryServiceProvider extends ServiceProvider
             return $registry;
         });
         $this->app->singleton(MovementPolicyRegistry::class, MovementPolicyManager::class);
+        $this->app->singleton(\ESolution\Inventory\Contracts\ItemRepository::class, \ESolution\Inventory\Repositories\EloquentItemRepository::class);
+        $this->app->singleton(\ESolution\Inventory\Contracts\LedgerRepository::class, \ESolution\Inventory\Repositories\EloquentLedgerRepository::class);
+        $this->app->singleton(\ESolution\Inventory\Contracts\ReservationRepository::class, \ESolution\Inventory\Repositories\EloquentReservationRepository::class);
 
         $this->app->singleton(ConfigurationDepthResolver::class);
         $this->app->singleton(PolicyEngine::class);

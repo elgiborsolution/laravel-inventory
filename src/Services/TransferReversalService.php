@@ -280,7 +280,7 @@ final class TransferReversalService
         // Per slice: earlier slices are already in the ledger, so this equals checking the line total.
         app(StockLockService::class)->assertMovementAllowed($line, $direction,
             (string) Document::query()->whereKey($line->document_id)->value('document_type'), $qty);
-        StockLedger::create([
+        app(\ESolution\Inventory\Contracts\LedgerRepository::class)->append([
             'document_line_id' => $line->id, 'item_id' => $line->item_id, 'warehouse_id' => $line->warehouse_id,
             'direction' => $direction, 'qty' => $qty, 'qty_bonus' => $bonus, 'unit_cost' => $cost,
             'amount' => $amount ?? round($qty * $cost, 6), 'cost_layer_id' => $layerId,
