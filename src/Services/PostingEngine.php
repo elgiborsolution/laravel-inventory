@@ -10,6 +10,7 @@ use ESolution\Inventory\Contracts\MovementPolicyRegistry;
 use ESolution\Inventory\Contracts\OwnershipNeutralMovementPolicy;
 use ESolution\Inventory\Contracts\ValidatesAccountingPosting;
 use ESolution\Inventory\Drivers\Costing\MovingAverageDriver;
+use ESolution\Inventory\Drivers\Costing\WeightedAverageDriver;
 use ESolution\Inventory\DTO\AccountingPostingData;
 use ESolution\Inventory\DTO\ApprovalContext;
 use ESolution\Inventory\DTO\DocumentData;
@@ -45,6 +46,7 @@ final class PostingEngine
         private readonly ReservationService $reservations,
         private readonly MovementPolicyRegistry $movementPolicies,
         private readonly TrackingPolicy $tracking,
+        private readonly CostingMethodResolver $costingMethods,
     ) {}
 
     public function post(DocumentData $data): Document
@@ -489,11 +491,53 @@ final class PostingEngine
         }
     }
 
-    private function usesMovingAverage(DocumentLine $line): bool
+    private function costingMethod(DocumentLine $line): string
     {
-        $item = Item::query()->findOrFail($line->item_id);
+        return $this->costingMethods->resolve(
+            Item::query()->findOrFail($line->item_id),
+            $line->storage_location_id === null ? null : (int) $line->storage_location_id,
+        );
+    }
 
-        return ($item->costing_method ?? config('inventory.costing.default_method')) === 'moving_average';
+    /** Average methods value issues from the scope pool; layers then only track quantity. */
+    private function usesAverageCost(DocumentLine $line): bool
+    {
+        return in_array($this->costingMethod($line), ['moving_average', 'weighted_average'], true);
+    }
+
+    /**
+     * Weighted Average unit cost per `inventory.costing.weighted_average.basis`:
+     * `period` = (opening balance before the period + receipts in the period up to the document date)
+     * over the same quantities, period = the organization's inventory calendar row, else the calendar month;
+     * `batch` = weighted average of the open cost layers being consumed.
+     *
+     * @param list<array{id: int, qty: float, unit_cost: float}> $openLayers
+     */
+    private function weightedAverageCost(DocumentLine $line, float $quantity, array $openLayers): ?float
+    {
+        if (config('inventory.costing.weighted_average.basis', 'period') === 'batch') {
+            return (new WeightedAverageDriver())->issue($openLayers, $quantity)->unitCost;
+        }
+        $document = Document::query()->findOrFail($line->document_id);
+        $trxDate = $document->trx_date->toDateString();
+        $periodStart = DB::table('inv_inventory_calendars')
+            ->where('organization_id', $document->organization_id)
+            ->whereDate('period_start', '<=', $trxDate)->whereDate('period_end', '>=', $trxDate)
+            ->value('period_start') ?? $document->trx_date->copy()->startOfMonth()->toDateString();
+        [$scope] = $this->depth->costingScope((int) $line->warehouse_id, $line->storage_location_id === null ? null : (int) $line->storage_location_id);
+        $scoped = fn(\Closure $dates): Builder => StockLedger::query()->where('item_id', $line->item_id)
+            ->where('warehouse_id', $line->warehouse_id)
+            ->when($scope === 'rack', fn(Builder $query) => $query->where('storage_location_id', $line->storage_location_id))
+            ->whereIn('document_line_id', DocumentLine::query()->select('id')->whereIn(
+                'document_id',
+                Document::query()->select('id')->whereKeyNot($line->document_id)->where($dates),
+            ));
+        [$openQty, $openValue] = StockLedger::signedTotals($scoped(fn($query) => $query->whereDate('trx_date', '<', (string) $periodStart)));
+        [$inQty, $inValue] = StockLedger::signedTotals($scoped(fn($query) => $query->whereDate('trx_date', '>=', (string) $periodStart)
+            ->whereDate('trx_date', '<=', $trxDate))->where('direction', 'in'));
+        $poolQty = $openQty + $inQty;
+
+        return $poolQty > 0 ? ($openValue + $inValue) / $poolQty : null;
     }
 
     /** @return array{float, float} */
@@ -545,10 +589,10 @@ final class PostingEngine
         $purchaseAmount = (float) $line->qty * (float) $line->unit_cost;
         $blendedUnitCost = $costing ? $purchaseAmount / $quantity : 0.0;
 
-        if ($this->usesMovingAverage($line)) {
+        if ($this->usesAverageCost($line)) {
             [$currentQty, $currentValue] = $this->balance($line);
             if ($currentQty < 0 || $currentValue < 0) {
-                throw new \DomainException('Settle negative stock before using moving average.');
+                throw new \DomainException('Settle negative stock before using average costing.');
             }
             $receipt = (new MovingAverageDriver())->receipt($currentQty, $currentValue, $quantity, $blendedUnitCost);
             $purchaseAmount = $receipt->amount - $currentValue;
@@ -629,21 +673,7 @@ final class PostingEngine
                 throw new \DomainException('Insufficient stock at the requested storage location.');
             }
         }
-        $averageCost = null;
-        $averageAmount = null;
-        if ($costing && $this->usesMovingAverage($line)) {
-            [$balanceQty, $balanceValue] = $this->balance($line);
-            if ($balanceValue < 0) {
-                throw new \DomainException('Moving average requires a non-negative inventory value.');
-            }
-            // A finite positive stock pool is required even when FIFO negative stock is enabled.
-            $result = (new MovingAverageDriver())->issue([
-                ['qty' => $balanceQty, 'unit_cost' => $balanceQty > 0 ? $balanceValue / $balanceQty : 0.0],
-            ], $remaining);
-            $averageCost = $result->unitCost;
-            $averageAmount = round(min($result->amount, max(0.0, $balanceValue)), 6);
-        }
-        $issuedAmount = 0.0;
+        $method = $costing ? $this->costingMethod($line) : null;
         $layersQuery = CostLayer::query()
             ->where('inv_cost_layers.item_id', $line->item_id)
             ->where('inv_cost_layers.scope_type', $scopeType)
@@ -654,6 +684,27 @@ final class PostingEngine
             ->prepareIssueLayers($layersQuery, $item, Document::query()->findOrFail($line->document_id)->trx_date)
             ->lockForUpdate()
             ->get();
+        $averageCost = null;
+        $averageAmount = null;
+        if ($method === 'moving_average' || $method === 'weighted_average') {
+            [$balanceQty, $balanceValue] = $this->balance($line);
+            if ($balanceValue < 0) {
+                throw new \DomainException('Average costing requires a non-negative inventory value.');
+            }
+            $poolCost = $balanceQty > 0 ? $balanceValue / $balanceQty : 0.0;
+            if ($method === 'weighted_average') {
+                $poolCost = $this->weightedAverageCost($line, $remaining, $layers->map(fn(CostLayer $layer): array => [
+                    'id' => (int) $layer->getKey(), 'qty' => (float) $layer->remaining_qty, 'unit_cost' => (float) $layer->unit_cost,
+                ])->all()) ?? $poolCost;
+            }
+            // A finite positive stock pool is required even when FIFO negative stock is enabled.
+            $result = (new MovingAverageDriver())->issue([['qty' => $balanceQty, 'unit_cost' => $poolCost]], $remaining);
+            $averageCost = $result->unitCost;
+            // Emptying the scope takes exactly its remaining value, so no residue is left behind.
+            $averageAmount = round($balanceQty - $remaining < 0.0000001
+                ? $balanceValue : min($result->amount, max(0.0, $balanceValue)), 6);
+        }
+        $issuedAmount = 0.0;
 
         foreach ($layers as $layer) {
             if ($remaining <= 0) {

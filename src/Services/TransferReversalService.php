@@ -243,7 +243,7 @@ final class TransferReversalService
     {
         $item = Item::query()->findOrFail($data->itemId);
         if (! $item->is_active || $item->item_type !== 'stock' || ! empty($item->tracking)
-            || ($item->costing_method ?? config('inventory.costing.default_method')) !== 'fifo'
+            || app(CostingMethodResolver::class)->resolve($item) !== 'fifo'
             || (int) $item->base_uom_id !== $data->uomId || $data->storageLocationId !== null
             || $data->batchId !== null || $data->serialId !== null) {
             throw new \DomainException('Operation supports active, untracked FIFO stock in base UOM at warehouse scope only.');

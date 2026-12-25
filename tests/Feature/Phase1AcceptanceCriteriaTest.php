@@ -28,7 +28,72 @@ test('AC-01 FIFO receipt and issue update quantity and value', function (): void
         ->and((float) DB::table('inv_stock_cards')->value('running_value'))->toBe(30.0);
 });
 
-test('AC-01 Weighted Average posts through the Posting Engine')->todo('Driver exists, but PostingEngine driver selection is not implemented.');
+function ac01Post(string $type, string $date, float $qty, ?float $cost, string $externalId): Document
+{
+    return app(InventoryManager::class)->post(new DocumentData(
+        type: $type,
+        organizationId: 1,
+        trxDate: $date,
+        externalId: $externalId,
+        lines: [new LineData(1, 1, 1, $qty, unitCost: $cost)],
+    ));
+}
+
+function ac01IssueAmount(Document $document): float
+{
+    return (float) StockLedger::query()->whereIn('document_line_id', $document->lines()->select('id'))->sum('amount');
+}
+
+test('AC-01 Weighted Average posts through the Posting Engine with the period basis', function (): void {
+    config(['inventory.costing.default_method' => 'weighted_average']);
+    ac01Post('purchase_receipt', '2026-08-01', 10, 40000, 'WA-OPEN');
+    ac01Post('purchase_receipt', '2026-09-05', 10, 50000, 'WA-GR-1');
+    // (400000 opening + 500000 received in September) / 20
+    expect(ac01IssueAmount(ac01Post('goods_issue', '2026-09-10', 5, null, 'WA-GI-1')))->toBe(225000.0);
+
+    ac01Post('purchase_receipt', '2026-09-15', 10, 60000, 'WA-GR-2');
+    // Period average (400000 + 1100000) / 30 = 50000; Moving Average would value this issue at 51000.
+    expect(ac01IssueAmount(ac01Post('goods_issue', '2026-09-20', 5, null, 'WA-GI-2')))->toBe(250000.0)
+        ->and((float) DB::table('inv_stock_cards')->value('running_qty'))->toBe(20.0)
+        ->and((float) DB::table('inv_stock_cards')->value('running_value'))->toBe(1025000.0);
+
+    // Emptying the scope takes the exact remaining value.
+    expect(ac01IssueAmount(ac01Post('goods_issue', '2026-09-25', 20, null, 'WA-GI-ALL')))->toBe(1025000.0)
+        ->and((float) DB::table('inv_stock_cards')->value('running_value'))->toBe(0.0);
+});
+
+test('AC-01 Weighted Average uses the inventory calendar period when one is defined', function (): void {
+    config(['inventory.costing.default_method' => 'weighted_average']);
+    DB::table('inv_inventory_calendars')->insert([
+        'organization_id' => 1, 'name' => 'P9', 'period_start' => '2026-09-10', 'period_end' => '2026-10-09',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+    ac01Post('purchase_receipt', '2026-09-01', 10, 40000, 'WA-CAL-OPEN');
+    ac01Post('purchase_receipt', '2026-09-12', 10, 60000, 'WA-CAL-GR');
+    ac01Post('goods_issue', '2026-09-13', 10, null, 'WA-CAL-GI-1');
+    ac01Post('purchase_receipt', '2026-09-14', 10, 20000, 'WA-CAL-GR-2');
+
+    // Opening before 10 Sept = 10 @ 40000; receipts in period = 10 @ 60000 + 10 @ 20000 => 40000.
+    expect(ac01IssueAmount(ac01Post('goods_issue', '2026-09-15', 5, null, 'WA-CAL-GI-2')))->toBe(200000.0);
+});
+
+test('AC-01 Weighted Average batch basis averages the open cost layers', function (): void {
+    config(['inventory.costing.default_method' => 'weighted_average', 'inventory.costing.weighted_average.basis' => 'batch']);
+    ac01Post('purchase_receipt', '2026-09-01', 10, 40, 'WA-B-GR-1');
+    ac01Post('purchase_receipt', '2026-09-02', 10, 50, 'WA-B-GR-2');
+
+    expect(ac01IssueAmount(ac01Post('goods_issue', '2026-09-03', 5, null, 'WA-B-GI-1')))->toBe(225.0);
+    // Open layers are now 5 @ 40 and 10 @ 50 => 46.666667; Moving Average would give 45.
+    expect(ac01IssueAmount(ac01Post('goods_issue', '2026-09-04', 10, null, 'WA-B-GI-2')))->toBe(466.666667);
+});
+
+test('AC-01 average methods reject an issue beyond on-hand stock even when negative stock is allowed', function (): void {
+    config(['inventory.costing.default_method' => 'weighted_average', 'inventory.policies.negative_stock.mode' => 'allow']);
+    ac01Post('purchase_receipt', '2026-09-01', 2, 10, 'WA-NEG-GR');
+
+    expect(fn() => ac01Post('goods_issue', '2026-09-02', 3, null, 'WA-NEG-GI'))->toThrow(DomainException::class)
+        ->and(StockLedger::query()->where('direction', 'out')->count())->toBe(0);
+});
 test('AC-01 Moving Average posts through the Posting Engine', function (): void {
     config(['inventory.costing.default_method' => 'moving_average']);
     $this->postReceipt(10, 40000, externalId: 'MA-1');

@@ -21,6 +21,9 @@ final class ConfigurationDepthResolver
         if (! in_array($config['costing']['default_method'] ?? null, ['fifo', 'weighted_average', 'moving_average'], true)) {
             $errors[] = 'Default costing method is not supported.';
         }
+        if (! in_array($config['costing']['weighted_average']['basis'] ?? 'period', ['period', 'batch'], true)) {
+            $errors[] = 'Weighted average basis must be period or batch.';
+        }
         foreach ((array) ($config['approval']['rejection_status_map'] ?? []) as $documentType => $target) {
             if (! is_string($documentType) || ! in_array($target, ['draft', 'cancelled'], true)) {
                 $errors[] = 'Approval rejection targets must be draft or cancelled.';
