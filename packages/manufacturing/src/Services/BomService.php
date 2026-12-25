@@ -3,6 +3,7 @@
 namespace ESolution\InventoryManufacturing\Services;
 
 use ESolution\Inventory\Models\Item;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryManufacturing\DTO\BomComponentData;
 use ESolution\InventoryManufacturing\Models\Bom;
 use ESolution\InventoryManufacturing\Models\BomComponent;
@@ -28,12 +29,17 @@ final class BomService
     /** @param list<BomComponentData> $components */
     public function createVersion(
         int $bomId,
-        float $outputQty,
+        int|float|string $outputQty,
         array $components,
         ?string $effectiveFrom = null,
         ?string $effectiveTo = null,
     ): BomVersion {
-        if ($outputQty <= 0 || $components === []) {
+        try {
+            $outputQty = Decimal::of($outputQty);
+        } catch (\DomainException) {
+            throw new \InvalidArgumentException('A BOM version requires positive output and at least one component.');
+        }
+        if (Decimal::cmp($outputQty, 0) <= 0 || $components === []) {
             throw new \InvalidArgumentException('A BOM version requires positive output and at least one component.');
         }
 

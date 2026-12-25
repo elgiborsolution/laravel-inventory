@@ -2,6 +2,7 @@
 
 namespace ESolution\InventoryWms\Services;
 
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryWms\Models\ReplenishmentRule;
 use ESolution\InventoryWms\Models\Task;
 
@@ -31,15 +32,16 @@ final class ReplenishmentScheduler
                 continue;
             }
             $pickQty = $this->inventory->quantity((int) $rule->pick_location_id, (int) $rule->item_id);
-            if ($pickQty >= (float) $rule->minimum_qty) {
+            if (Decimal::cmp($pickQty, $rule->minimum_qty) >= 0) {
                 continue;
             }
             $sourceQty = $this->inventory->quantity((int) $rule->source_location_id, (int) $rule->item_id);
-            $qty = min((float) $rule->target_qty - $pickQty, $sourceQty);
-            if ($qty <= 0) {
+            $qty = Decimal::min(Decimal::sub($rule->target_qty, $pickQty), $sourceQty);
+            if (Decimal::cmp($qty, 0) <= 0) {
                 continue;
             }
-            $key = sprintf('replenishment:%d:pick:%0.6F:source:%0.6F', $rule->getKey(), $pickQty, $sourceQty);
+            // Same key format as the float-era sprintf('%0.6F'): both quantities are 6-decimal strings.
+            $key = "replenishment:{$rule->getKey()}:pick:{$pickQty}:source:{$sourceQty}";
             $created[] = Task::query()->firstOrCreate(['idempotency_key' => $key], [
                 'type' => 'replenishment',
                 'warehouse_id' => $rule->warehouse_id,

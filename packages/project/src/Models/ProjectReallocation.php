@@ -2,6 +2,7 @@
 
 namespace ESolution\InventoryProject\Models;
 
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -9,9 +10,9 @@ class ProjectReallocation extends Model
 {
     protected $table = 'invp_project_reallocations';
 
-    protected $guarded = [];
+    protected $casts = ['qty' => DecimalCast::class];
 
-    protected $casts = ['qty' => 'float'];
+    protected $guarded = [];
 
     public function sourceAllocation(): BelongsTo
     {

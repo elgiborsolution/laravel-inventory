@@ -58,7 +58,7 @@ menjalankan seluruh mutasi berulang pada data produksi.
 Prasyarat: item stock aktif dan stok tersedia. siteId harus sama dengan gudang atau
 ancestor organisasi gudang, keduanya aktif. Project eksternal dirujuk oleh type/ID.
 AllocationData wajib: allocationNo/projectType/projectId:string, siteId/warehouseId/
-itemId:int, qty:float >0. Opsional: kind='initial' (initial/replenishment/reallocation),
+itemId:int, qty:int|float|string >0. Opsional: kind='initial' (initial/replenishment/reallocation),
 sourceAllocationId=null, meta=[]. Untuk tambahan/pemindahan gunakan method khusus.
 
 ```php
@@ -79,7 +79,7 @@ $result = get_object_vars($totals);
 Hasil DTO total setelah allocate 10 dan draw 3 (tanpa approval tertunda):
 
 ```json
-{"allocatedQty":10,"consumedQty":3,"releasedQty":0,"remainingQty":7,"allocationCount":1}
+{"allocatedQty":"10.000000","consumedQty":"3.000000","releasedQty":"0.000000","remainingQty":"7.000000","allocationCount":1}
 ```
 
 | Method | Contoh input / default opsional | Hasil dan dampak |
@@ -87,7 +87,7 @@ Hasil DTO total setelah allocate 10 dan draw 3 (tanpa approval tertunda):
 | `allocate` | AllocationData di atas | ProjectAllocation status active, reservation_id; reservasi tanpa mutasi stok. |
 | `replenish` | `$service->replenish($allocation->id, 'ALLOC-002', 5)`; meta=[] | ProjectAllocation baru kind replenishment; reservasi tambahan, bukan penerimaan fisik. |
 | `reallocate` | `$service->reallocate('MOVE-001', $allocation->id, 'ALLOC-003', 2, 2, 2)`; meta=[] | ProjectReallocation dengan source_allocation_id, destination_allocation_id, qty=2; melepas sumber dan membuat reservasi tujuan atomik. Site/gudang tujuan harus valid dan tersedia. |
-| `draw` | allocationId:int, qty:float, externalId:string; trxDate=null (hari ini), storageLocationId/batchId/serialId=null | Document goods_issue; konsumsi reservasi dan ledger atomik saat posted. |
+| `draw` | allocationId:int, qty:int\|float\|string, externalId:string; trxDate=null (hari ini), storageLocationId/batchId/serialId=null | Document goods_issue; konsumsi reservasi dan ledger atomik saat posted. |
 | `ProjectAllocationReport::totals` | projectType/projectId wajib; siteId/itemId=null | AllocationTotals seperti JSON; nol bila tidak ada alokasi. |
 
 Qty melebihi saldo alokasi, stok tujuan tidak tersedia, atau gudang bukan turunan

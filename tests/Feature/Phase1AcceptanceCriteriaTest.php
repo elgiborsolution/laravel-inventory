@@ -397,7 +397,7 @@ test('AC-16 quantity locks keep locked stock out of outbound movement at warehou
     $this->postReceipt(5, 10, externalId: 'AC16-R11', locationId: 11);
 
     $lock = $manager->lock(1, 'rack', 10, 4, 'QC hold');
-    expect($manager->availability(1, 1)->availableQty())->toBe(6.0)
+    expect($manager->availability(1, 1)->availableQty())->toBe('6.000000')
         ->and(fn() => $this->postIssue(2, externalId: 'AC16-R10-OUT', locationId: 10))->toThrow(DomainException::class, 'locked stock')
         ->and(fn() => $this->postIssue(7, externalId: 'AC16-WH-OUT'))->toThrow(DomainException::class, 'locked stock');
     // Another rack, and the unlocked rack quantity, remain usable.
@@ -432,7 +432,7 @@ test('AC-16 freeze blocks every movement at its scope except stock counts', func
         lines: [new LineData(1, 1, 1, 4)],
     ));
     expect($count->status)->toBe(DocumentStatus::POSTED)
-        ->and($manager->availability(1, 1)->onHandQty)->toBe(4.0);
+        ->and($manager->availability(1, 1)->onHandQty)->toBe('4.000000');
 
     // Other warehouses are unaffected; an expired freeze no longer applies.
     expect(app(InventoryManager::class)->post(new DocumentData(
@@ -536,7 +536,7 @@ test('AC-23 reservation changes availability state without ledger effects', func
     $reservation = $manager->consume($reservation->getKey(), 3, 'AC23-FULFILL');
     $reservation = $manager->release($reservation->getKey(), 2);
 
-    expect($reservation->remaining_qty)->toBe(5.0)
+    expect($reservation->remaining_qty)->toBe('5.000000')
         ->and(StockLedger::query()->count())->toBe(0)
         ->and(DB::table('inv_cost_layers')->count())->toBe(0);
 });

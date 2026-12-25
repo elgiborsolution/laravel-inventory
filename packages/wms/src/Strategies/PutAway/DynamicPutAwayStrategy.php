@@ -3,6 +3,7 @@
 namespace ESolution\InventoryWms\Strategies\PutAway;
 
 use ESolution\Inventory\Models\StorageLocation;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryWms\Contracts\PutAwayStrategy;
 use ESolution\InventoryWms\DTO\PutAwayRequest;
 use ESolution\InventoryWms\Models\LocationProfile;
@@ -18,7 +19,7 @@ final class DynamicPutAwayStrategy implements PutAwayStrategy
             ->filter(fn(LocationProfile $profile): bool => $profile->dedicated_item_id === null
                 || (int) $profile->dedicated_item_id === $request->itemId)
             ->sortBy(fn(LocationProfile $profile): array => [
-                $this->candidates->itemQty($profile, $request->itemId) > 0 ? 0 : 1,
+                Decimal::cmp($this->candidates->itemQty($profile, $request->itemId), 0) > 0 ? 0 : 1,
                 (int) $profile->travel_sequence,
                 (int) $profile->storage_location_id,
             ]);

@@ -56,13 +56,13 @@ test('AC13-02 AC13-03 checkout and checkin change only reservations and retry sa
     $loan = libraryLoan();
     expect(libraryLoan()->id)->toBe($loan->id)->and(Reservation::count())->toBe(1)
         ->and((float) Reservation::findOrFail($loan->reservation_id)->reserved_qty)->toBe(1.0)
-        ->and(app(InventoryManager::class)->availability(1, 1)->availableQty)->toBe(0.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->availableQty)->toBe('0.000000');
     $service = app(CirculationService::class);
     $service->checkin($loan->id);
     $service->checkin($loan->id);
     expect(Reservation::findOrFail($loan->reservation_id)->status)->toBe('released')
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(1.0)
-        ->and(app(InventoryManager::class)->availability(1, 1)->availableQty)->toBe(1.0)
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('1.000000')
+        ->and(app(InventoryManager::class)->availability(1, 1)->availableQty)->toBe('1.000000')
         ->and(StockLedger::count())->toBe($before);
 });
 test('AC13-04 active copy has one database allocation and rejects another checkout', function (): void {
@@ -76,7 +76,7 @@ test('AC13-05 AC13-06 Holds wait without reservation then become ready in timest
     $s = app(CirculationService::class);
     $first = $s->hold('H1', 1, 1, 'patron', 'P1');
     $second = $s->hold('H2', 1, 1, 'patron', 'P2');
-    expect(Reservation::count())->toBe(0)->and(app(InventoryManager::class)->availability(1, 1)->availableQty)->toBe(1.0);
+    expect(Reservation::count())->toBe(0)->and(app(InventoryManager::class)->availability(1, 1)->availableQty)->toBe('1.000000');
     expect($s->fulfillNextHold(1)->id)->toBe($first->id)->and($s->fulfillNextHold(1)->id)->toBe($first->id)
         ->and($second->refresh()->status)->toBe('waiting')->and(Reservation::count())->toBe(1);
     expect(fn() => libraryLoan('WRONG', 'P2'))->toThrow(DomainException::class, 'another patron');

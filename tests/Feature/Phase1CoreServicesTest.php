@@ -147,8 +147,8 @@ it('queries scoped ledger movements and valuation for warehouse and rack scopes'
         ->and(array_column($movements, 'trx_date'))->toBe(['2026-08-01', '2026-08-10', '2026-08-20'])
         ->and($manager->movements(1, 'warehouse', 1, '2026-08-05', '2026-08-15'))->toHaveCount(1)
         ->and($manager->movements(1, 'rack', 10))->toHaveCount(2)
-        ->and($manager->valuation('warehouse', 1))->toBe([['item_id' => 1, 'qty' => 11.0, 'value' => 59.0]])
-        ->and($manager->valuation('rack', 10, 1))->toBe([['item_id' => 1, 'qty' => 7.0, 'value' => 35.0]])
-        ->and($manager->availability(1, 1)->onHandQty)->toBe(11.0)
+        ->and($manager->valuation('warehouse', 1))->toBe([['item_id' => 1, 'qty' => '11.000000', 'value' => '59.000000']])
+        ->and($manager->valuation('rack', 10, 1))->toBe([['item_id' => 1, 'qty' => '7.000000', 'value' => '35.000000']])
+        ->and($manager->availability(1, 1)->onHandQty)->toBe('11.000000')
         ->and(fn() => $manager->valuation('zone', 1))->toThrow(InvalidArgumentException::class);
 });

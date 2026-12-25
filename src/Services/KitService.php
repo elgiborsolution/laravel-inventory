@@ -5,6 +5,7 @@ namespace ESolution\Inventory\Services;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\KitComponent;
 use ESolution\Inventory\Models\Reservation;
+use ESolution\Inventory\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -94,7 +95,8 @@ final class KitService
             }
             $components[] = [
                 'item' => $item,
-                'per_kit' => bcmul((string) $row->qty, self::decimal($item->baseUnitsPer((int) $row->uom_id)), 6),
+                // Kept at intermediate scale: rounding happens once, after multiplying by the kit quantity.
+                'per_kit' => Decimal::mul($row->qty, $item->baseUnitsPer((int) $row->uom_id), Decimal::INTERMEDIATE_SCALE),
                 'cost_share' => $row->cost_share === null ? '1' : self::decimal($row->cost_share),
             ];
         }
@@ -151,9 +153,9 @@ final class KitService
     }
 
     /** Component base quantity for $kitBaseQty kits. */
-    public function componentQty(string $perKit, float $kitBaseQty): float
+    public function componentQty(string $perKit, int|float|string $kitBaseQty): string
     {
-        return (float) bcmul(self::decimal($kitBaseQty), $perKit, 6);
+        return Decimal::mul($kitBaseQty, $perKit);
     }
 
     /**
@@ -161,7 +163,7 @@ final class KitService
      *
      * @return list<Reservation>
      */
-    public function reserve(int $kitItemId, float $kitQty, int $warehouseId, string $sourceType, string $sourceId): array
+    public function reserve(int $kitItemId, int|float|string $kitQty, int $warehouseId, string $sourceType, string $sourceId): array
     {
         if (! $this->isKit($kitItemId)) {
             throw new \DomainException('Only an item of type kit can be reserved as a kit.');
@@ -211,18 +213,12 @@ final class KitService
 
     public static function roundHalfUp(string $value, int $scale = 6): string
     {
-        $half = '0.' . str_repeat('0', $scale) . '5';
-
-        return bcadd($value, str_starts_with($value, '-') ? '-' . $half : $half, $scale);
+        return Decimal::round($value, $scale);
     }
 
     public static function decimal(float|int|string $value): string
     {
-        if (! is_numeric($value) || ! is_finite((float) $value)) {
-            throw new \DomainException('Kit quantities must be finite numbers.');
-        }
-
-        return number_format((float) $value, 6, '.', '');
+        return Decimal::of($value);
     }
 
     private function reaches(int $from, int $target): bool

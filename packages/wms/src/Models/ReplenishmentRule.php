@@ -2,6 +2,7 @@
 
 namespace ESolution\InventoryWms\Models;
 
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 
 class ReplenishmentRule extends Model
@@ -11,8 +12,8 @@ class ReplenishmentRule extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'minimum_qty' => 'float',
-        'target_qty' => 'float',
         'is_active' => 'boolean',
+        'minimum_qty' => DecimalCast::class,
+        'target_qty' => DecimalCast::class,
     ];
 }

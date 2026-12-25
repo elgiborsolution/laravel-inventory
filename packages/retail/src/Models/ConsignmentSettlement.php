@@ -4,6 +4,7 @@ namespace ESolution\InventoryRetail\Models;
 
 use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\Item;
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -14,9 +15,9 @@ final class ConsignmentSettlement extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'qty_sold' => 'float',
         'sale_date' => 'date',
         'settled_at' => 'datetime',
+        'qty_sold' => DecimalCast::class,
     ];
 
     public function documentLine(): BelongsTo

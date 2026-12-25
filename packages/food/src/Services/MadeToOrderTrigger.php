@@ -4,6 +4,7 @@ namespace ESolution\InventoryFood\Services;
 
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\DocumentLine;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryFood\DTO\RecipeBatchData;
 use ESolution\InventoryFood\Models\Recipe;
 use ESolution\InventoryFood\Models\RecipeBatch;
@@ -41,7 +42,7 @@ final class MadeToOrderTrigger
                 recipeVersionId: $versionId,
                 organizationId: (int) $document->organization_id,
                 warehouseId: (int) $line->warehouse_id,
-                plannedQty: (float) $line->qty + (float) $line->qty_bonus,
+                plannedQty: Decimal::add($line->qty, $line->qty_bonus ?? 0),
                 mode: 'mto',
                 sourceDocumentId: (int) $document->getKey(),
                 sourceLineId: (int) $line->getKey(),

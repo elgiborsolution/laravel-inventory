@@ -7,6 +7,7 @@ use ESolution\Inventory\Models\Batch;
 use ESolution\Inventory\Models\PolicyOverride;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryWms\DTO\PickingRequest;
 use ESolution\InventoryWms\DTO\PutAwayRequest;
 use ESolution\InventoryWms\Models\CrossDockRoute;
@@ -105,10 +106,10 @@ test('AC6-02 FIFO and FEFO picking produce deterministic complete suggestions', 
 
     expect($fifo)->toHaveCount(2)
         ->and($fifo[0]->locationId)->toBe(11)
-        ->and($fifo[0]->qty)->toBe(4.0)
+        ->and(Decimal::of($fifo[0]->qty))->toBe('4.000000')
         ->and($fefo)->toHaveCount(2)
         ->and($fefo[0]->locationId)->toBe(12)
-        ->and(array_sum(array_map(fn($suggestion): float => $suggestion->qty, $fefo)))->toBe(5.0)
+        ->and(Decimal::sum(array_map(fn($suggestion): string => $suggestion->qty, $fefo)))->toBe('5.000000')
         ->and($manager->suggest(new PickingRequest(1, 1, 5), 'fefo'))->toEqual($fefo);
 });
 
@@ -212,4 +213,15 @@ test('AC6-07 WMS depends only on Core and contains no sibling vertical reference
     expect($source)->not->toContain('InventoryRetail\\')
         ->and($source)->not->toContain('InventoryManufacturing\\')
         ->and($source)->not->toContain('InventoryHealthcare\\');
+});
+
+test('LPN contents add and remove large decimal quantities exactly', function (): void {
+    $service = app(LpnService::class);
+    $lpn = $service->create('LPN-DEC', 1, 11);
+    $service->add($lpn->id, 1, '123456789.123457');
+
+    // float: stored as 123456789.12346, so removing the full quantity failed as "cannot become negative".
+    expect(Decimal::of($lpn->contents()->firstOrFail()->qty))->toBe('123456789.123457')
+        ->and($service->remove($lpn->id, 1, '123456789.123457'))->toBeNull()
+        ->and($lpn->contents()->count())->toBe(0);
 });

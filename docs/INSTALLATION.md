@@ -1,6 +1,6 @@
 # Panduan instalasi project baru dan project yang sudah berjalan
 
-Panduan ini memasang Inventory Core versi 3.x dan sembilan modul opsional dari
+Panduan ini memasang Inventory Core versi 4.x dan sembilan modul opsional dari
 satu repo, melalui distribusi online atau checkout lokal untuk pengembangan.
 Jalankan perintah Composer dan Artisan di root aplikasi
 Laravel tujuan (direktori yang memiliki `artisan`), bukan di direktori package.
@@ -77,7 +77,7 @@ Daftarkan hanya root checkout, bukan `packages/*`, pada manifest host:
             "url": "D:/Project/inventori-package",
             "options": {
                 "versions": {
-                    "elgibor-solution/laravel-inventory": "2.0.x-dev"
+                    "elgibor-solution/laravel-inventory": "4.x-dev"
                 }
             }
         }
@@ -86,10 +86,10 @@ Daftarkan hanya root checkout, bukan `packages/*`, pada manifest host:
 ```
 
 ```bash
-composer require "elgibor-solution/laravel-inventory:2.0.x-dev"
+composer require "elgibor-solution/laravel-inventory:4.x-dev"
 ```
 
-Override `2.0.x-dev` hanya untuk path lokal tersebut, bukan versi yang otomatis
+Override `4.x-dev` hanya untuk path lokal tersebut, bukan versi yang otomatis
 tersedia di Packagist. Pertahankan repository lain milik host; hapus entri path
 Inventory yang tidak lagi digunakan bila beralih ke online karena prioritas
 canonical dapat menghalangi versi online.

@@ -4,6 +4,7 @@ namespace ESolution\Inventory\Repositories;
 
 use ESolution\Inventory\Contracts\ReservationRepository;
 use ESolution\Inventory\Models\Reservation;
+use ESolution\Inventory\Support\Decimal;
 
 final class EloquentReservationRepository implements ReservationRepository
 {
@@ -17,13 +18,13 @@ final class EloquentReservationRepository implements ReservationRepository
         return Reservation::create($attributes);
     }
 
-    public function activeRemaining(int $itemId, int $warehouseId): float
+    public function activeRemaining(int $itemId, int $warehouseId): string
     {
-        return (float) Reservation::query()
+        return Decimal::of(Reservation::query()
             ->where('item_id', $itemId)
             ->where('warehouse_id', $warehouseId)
             ->where('status', 'active')
             ->selectRaw('COALESCE(SUM(reserved_qty - consumed_qty - released_qty), 0) AS aggregate')
-            ->value('aggregate');
+            ->value('aggregate') ?? 0);
     }
 }

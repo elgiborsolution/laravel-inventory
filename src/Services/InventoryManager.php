@@ -47,13 +47,13 @@ final class InventoryManager
         return $this->approvalResume->handle($documentId);
     }
 
-    public function reserve(int $itemId, float $qty, int $warehouseId, string $sourceType, string $sourceId): Reservation
+    public function reserve(int $itemId, int|float|string $qty, int $warehouseId, string $sourceType, string $sourceId): Reservation
     {
         return $this->reservations->reserve($itemId, $qty, $warehouseId, $sourceType, $sourceId);
     }
 
     /** @return list<Reservation> one reservation per kit component */
-    public function reserveKit(int $kitItemId, float $kitQty, int $warehouseId, string $sourceType, string $sourceId): array
+    public function reserveKit(int $kitItemId, int|float|string $kitQty, int $warehouseId, string $sourceType, string $sourceId): array
     {
         return app(KitService::class)->reserve($kitItemId, $kitQty, $warehouseId, $sourceType, $sourceId);
     }
@@ -69,12 +69,12 @@ final class InventoryManager
         return app(KitService::class)->availability($kitItemId, $warehouseId);
     }
 
-    public function release(int $id, ?float $qty = null): Reservation
+    public function release(int $id, int|float|string|null $qty = null): Reservation
     {
         return $this->reservations->release($id, $qty);
     }
 
-    public function consume(int $id, float $qty, string $key, ?int $lineId = null): Reservation
+    public function consume(int $id, int|float|string $qty, string $key, ?int $lineId = null): Reservation
     {
         return $this->reservations->consume($id, $qty, $key, $lineId);
     }
@@ -91,13 +91,13 @@ final class InventoryManager
         return app(LedgerRepository::class)->movements($itemId, $scopeType, $scopeId, $fromDate, $toDate);
     }
 
-    /** @return list<array{item_id: int, qty: float, value: float}> */
+    /** @return list<array{item_id: int, qty: string, value: string}> 6-decimal strings */
     public function valuation(string $scopeType, int $scopeId, ?int $itemId = null): array
     {
         return app(LedgerRepository::class)->valuation($scopeType, $scopeId, $itemId);
     }
 
-    public function lock(int $itemId, string $scopeType, int $scopeId, float $qty, ?string $reason = null, ?\DateTimeInterface $expiresAt = null): StockLock
+    public function lock(int $itemId, string $scopeType, int $scopeId, int|float|string $qty, ?string $reason = null, ?\DateTimeInterface $expiresAt = null): StockLock
     {
         return app(StockLockService::class)->lock($itemId, $scopeType, $scopeId, $qty, $reason, $expiresAt);
     }

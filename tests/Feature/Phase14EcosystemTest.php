@@ -56,7 +56,7 @@ test('Phase14 empty install coexistence posting retry and rollback smoke', funct
     $receipt = $this->postReceipt();
     expect($this->postReceipt()->id)->toBe($receipt->id);
     $this->postIssue(2);
-    expect(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(8.0);
+    expect(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('8.000000');
 
     // Rollback is tested only on the disposable in-memory database.
     $this->artisan('migrate:rollback', ['--database' => 'testing'])->assertSuccessful();

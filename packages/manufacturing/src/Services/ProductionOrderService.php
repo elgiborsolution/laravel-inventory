@@ -7,6 +7,7 @@ use ESolution\Inventory\DTO\LineData;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryManufacturing\DTO\ProductionOrderData;
 use ESolution\InventoryManufacturing\Models\Bom;
 use ESolution\InventoryManufacturing\Models\BomComponent;
@@ -46,7 +47,7 @@ final class ProductionOrderService
                 $samePayload = (int) $existing->bom_version_id === $data->bomVersionId
                     && (int) $existing->organization_id === $data->organizationId
                     && (int) $existing->warehouse_id === $data->warehouseId
-                    && (float) $existing->planned_qty === $data->plannedQty
+                    && Decimal::cmp($existing->planned_qty, $data->plannedQty) === 0
                     && $existing->source_mode === $mode
                     && $existing->source_type === $data->sourceType
                     && $existing->source_id === $data->sourceId
@@ -74,18 +75,23 @@ final class ProductionOrderService
     }
 
     /**
-     * @param array<int, float> $actualComponentQtyByItem
+     * @param array<int, int|float|string> $actualComponentQtyByItem
      * @param array<int, int>   $componentLocationByItem
      */
     public function complete(
         int $orderId,
-        float $actualOutputQty,
+        int|float|string $actualOutputQty,
         array $actualComponentQtyByItem = [],
         array $componentLocationByItem = [],
         ?int $outputLocationId = null,
         ?string $trxDate = null,
     ): ProductionOrder {
-        if ($actualOutputQty <= 0) {
+        try {
+            $actualOutputQty = Decimal::of($actualOutputQty);
+        } catch (\DomainException) {
+            throw new \InvalidArgumentException('Actual production output must be positive.');
+        }
+        if (Decimal::cmp($actualOutputQty, 0) <= 0) {
             throw new \InvalidArgumentException('Actual production output must be positive.');
         }
         return DB::transaction(function () use (
@@ -124,15 +130,15 @@ final class ProductionOrderService
             $actualQuantities = [];
             foreach ($components as $component) {
                 $itemId = (int) $component->item_id;
-                $expected = $this->expectedComponentQty($component, $version, (float) $order->planned_qty);
+                $expected = $this->expectedComponentQty($component, $version, $order->planned_qty);
                 $actual = array_key_exists($itemId, $actualComponentQtyByItem)
-                    ? (float) $actualComponentQtyByItem[$itemId]
+                    ? self::componentQty($actualComponentQtyByItem[$itemId])
                     : $expected;
-                if ($actual < 0) {
+                if (Decimal::cmp($actual, 0) < 0) {
                     throw new \DomainException('Actual component quantity cannot be negative.');
                 }
                 $actualQuantities[$itemId] = ['expected' => $expected, 'actual' => $actual];
-                if ($actual > 0) {
+                if (Decimal::cmp($actual, 0) > 0) {
                     $componentLines[] = new LineData(
                         $itemId,
                         (int) $component->uom_id,
@@ -167,10 +173,11 @@ final class ProductionOrderService
                 lines: $componentLines,
                 meta: $context,
             ));
-            $actualCost = (float) StockLedger::query()
+            $actualCost = Decimal::of(StockLedger::query()
                 ->whereIn('document_line_id', $consumption->lines->pluck('id'))
-                ->sum('amount');
-            $unitCost = $actualCost / $actualOutputQty;
+                ->sum('amount'));
+            // shortcut: the receipt stores qty x this 6-decimal unit cost, so it may differ from $actualCost by < qty x 0.0000005.
+            $unitCost = Decimal::div($actualCost, $actualOutputQty);
             $bom = Bom::query()->findOrFail($version->bom_id);
             $outputItem = Item::query()->findOrFail($bom->output_item_id);
 
@@ -224,34 +231,37 @@ final class ProductionOrderService
         }
     }
 
-    private function expectedComponentQty(BomComponent $component, BomVersion $version, float $plannedOutput): float
+    private function expectedComponentQty(BomComponent $component, BomVersion $version, int|float|string $plannedOutput): string
     {
-        return (float) $component->qty * ($plannedOutput / (float) $version->output_qty);
+        return Decimal::div(Decimal::mul($component->qty, $plannedOutput, Decimal::INTERMEDIATE_SCALE), $version->output_qty);
     }
 
-    /** @param array<int, array{expected: float, actual: float}> $actualQuantities */
+    /** @param array<int, array{expected: string, actual: string}> $actualQuantities */
     private function recordVariances(
         ProductionOrder $order,
         \ESolution\Inventory\Models\Document $consumption,
         array $actualQuantities,
-        float $actualOutputQty,
-        float $unitCost,
+        string $actualOutputQty,
+        string $unitCost,
         int $outputItemId,
     ): void {
         foreach ($actualQuantities as $itemId => $quantities) {
-            $actualItemCost = (float) StockLedger::query()
+            $actualItemCost = Decimal::of(StockLedger::query()
                 ->whereIn('document_line_id', $consumption->lines->pluck('id'))
                 ->where('item_id', $itemId)
-                ->sum('amount');
-            $actualItemUnitCost = $quantities['actual'] > 0 ? $actualItemCost / $quantities['actual'] : 0.0;
+                ->sum('amount'));
+            $difference = Decimal::sub($quantities['actual'], $quantities['expected']);
             ProductionVariance::query()->create([
                 'production_order_id' => $order->getKey(),
                 'type' => 'scrap',
                 'item_id' => $itemId,
                 'expected_qty' => $quantities['expected'],
                 'actual_qty' => $quantities['actual'],
-                'difference_qty' => $quantities['actual'] - $quantities['expected'],
-                'amount' => ($quantities['actual'] - $quantities['expected']) * $actualItemUnitCost,
+                'difference_qty' => $difference,
+                // difference x (actual cost / actual qty), rounded once
+                'amount' => Decimal::cmp($quantities['actual'], 0) > 0
+                    ? Decimal::div(Decimal::mul($difference, $actualItemCost, Decimal::INTERMEDIATE_SCALE), $quantities['actual'])
+                    : Decimal::of(0),
             ]);
         }
         ProductionVariance::query()->create([
@@ -260,8 +270,17 @@ final class ProductionOrderService
             'item_id' => $outputItemId,
             'expected_qty' => $order->planned_qty,
             'actual_qty' => $actualOutputQty,
-            'difference_qty' => $actualOutputQty - (float) $order->planned_qty,
-            'amount' => ($actualOutputQty - (float) $order->planned_qty) * $unitCost,
+            'difference_qty' => Decimal::sub($actualOutputQty, $order->planned_qty),
+            'amount' => Decimal::mul(Decimal::sub($actualOutputQty, $order->planned_qty), $unitCost),
         ]);
+    }
+
+    private static function componentQty(int|float|string $qty): string
+    {
+        try {
+            return Decimal::of($qty);
+        } catch (\DomainException) {
+            throw new \DomainException('Actual component quantity cannot be negative.');
+        }
     }
 }

@@ -2,6 +2,7 @@
 
 namespace ESolution\Inventory\Models;
 
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
@@ -9,7 +10,7 @@ class StockLock extends Model
 {
     protected $table = 'inv_stock_locks';
     protected $guarded = [];
-    protected $casts = ['expires_at' => 'datetime'];
+    protected $casts = ['expires_at' => 'datetime', 'locked_qty' => DecimalCast::class];
 
     /**
      * Active locks for an item (or every item) at the warehouse, plus its racks (all of them, or only \$locationId).

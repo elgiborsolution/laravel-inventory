@@ -5,6 +5,7 @@ namespace ESolution\InventoryWms\Services;
 use ESolution\Inventory\Contracts\MovementPolicyRegistry;
 use ESolution\Inventory\Events\DocumentPosted;
 use ESolution\Inventory\Models\DocumentLine;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryWms\DTO\PickingRequest;
 use ESolution\InventoryWms\DTO\PutAwayRequest;
 use ESolution\InventoryWms\Models\CrossDockRoute;
@@ -43,7 +44,7 @@ final class TaskOrchestrator
                 ->orderBy('priority')
                 ->orderBy('id')
                 ->firstOrFail();
-            $this->storeTask($line, 'cross_dock', (float) $line->qty + (float) $line->qty_bonus, 0, $line->storage_location_id, (int) $route->staging_location_id);
+            $this->storeTask($line, 'cross_dock', Decimal::add($line->qty, $line->qty_bonus ?? 0), 0, $line->storage_location_id, (int) $route->staging_location_id);
 
             return;
         }
@@ -52,13 +53,13 @@ final class TaskOrchestrator
             $destination = $this->putAway->suggest(new PutAwayRequest(
                 (int) $line->item_id,
                 (int) $line->warehouse_id,
-                (float) $line->qty + (float) $line->qty_bonus,
+                Decimal::add($line->qty, $line->qty_bonus ?? 0),
                 $line->storage_location_id === null ? null : (int) $line->storage_location_id,
                 deterministicKey: 'document-line:' . $line->getKey(),
             ));
-            $this->storeTask($line, 'put_away', (float) $line->qty + (float) $line->qty_bonus, 0, $line->storage_location_id, (int) $destination->getKey());
+            $this->storeTask($line, 'put_away', Decimal::add($line->qty, $line->qty_bonus ?? 0), 0, $line->storage_location_id, (int) $destination->getKey());
         } catch (\DomainException $exception) {
-            $this->storeTask($line, 'put_away', (float) $line->qty + (float) $line->qty_bonus, 0, $line->storage_location_id, meta: [
+            $this->storeTask($line, 'put_away', Decimal::add($line->qty, $line->qty_bonus ?? 0), 0, $line->storage_location_id, meta: [
                 'suggestion_status' => 'pending',
                 'suggestion_error' => $exception->getMessage(),
             ]);
@@ -68,7 +69,7 @@ final class TaskOrchestrator
     private function createPickingTasks(DocumentLine $line): void
     {
         if ($line->storage_location_id !== null) {
-            $this->storeTask($line, 'pick', (float) $line->qty + (float) $line->qty_bonus, 0, (int) $line->storage_location_id);
+            $this->storeTask($line, 'pick', Decimal::add($line->qty, $line->qty_bonus ?? 0), 0, (int) $line->storage_location_id);
 
             return;
         }
@@ -77,10 +78,10 @@ final class TaskOrchestrator
             $suggestions = $this->picking->suggest(new PickingRequest(
                 (int) $line->item_id,
                 (int) $line->warehouse_id,
-                (float) $line->qty + (float) $line->qty_bonus,
+                Decimal::add($line->qty, $line->qty_bonus ?? 0),
             ));
         } catch (\DomainException $exception) {
-            $this->storeTask($line, 'pick', (float) $line->qty + (float) $line->qty_bonus, 0, meta: [
+            $this->storeTask($line, 'pick', Decimal::add($line->qty, $line->qty_bonus ?? 0), 0, meta: [
                 'suggestion_status' => 'pending',
                 'suggestion_error' => $exception->getMessage(),
             ]);
@@ -95,7 +96,7 @@ final class TaskOrchestrator
     private function storeTask(
         DocumentLine $line,
         string $type,
-        float $qty,
+        string $qty,
         int $sequence,
         ?int $fromLocationId = null,
         ?int $toLocationId = null,

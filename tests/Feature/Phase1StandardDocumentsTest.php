@@ -123,5 +123,5 @@ test('reversal creates opposite immutable effects', function (): void {
     $reversal = app(InventoryManager::class)->reverse(new \ESolution\Inventory\DTO\ReversalRequest($receipt->id, 'Correction'));
     expect((int) $reversal->reversal_of_id)->toBe((int) $receipt->id)
         ->and(StockLedger::firstOrFail()->toArray())->toBe($original)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(0.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('0.000000');
 });

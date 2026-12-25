@@ -3,6 +3,7 @@
 namespace ESolution\InventoryRetail\Services;
 
 use ESolution\Inventory\Models\StockLedger;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryRetail\DTO\ConsignmentPosition;
 
 final class ConsignmentInventoryService
@@ -18,14 +19,14 @@ final class ConsignmentInventoryService
             ->where('warehouse_id', $warehouseId)
             ->when($locationId !== null, fn($query) => $query->where('storage_location_id', $locationId))
             ->get();
-        $physical = 0.0;
+        $physical = Decimal::of(0);
         foreach ($entries as $entry) {
-            $physical += ($entry->direction === 'in' ? 1 : -1) * (float) $entry->qty;
+            $physical = $entry->direction === 'in' ? Decimal::add($physical, $entry->qty) : Decimal::sub($physical, $entry->qty);
         }
         $referenceValue = $term->reference_unit_cost === null
-            ? 0.0
-            : $physical * (float) $term->reference_unit_cost;
+            ? Decimal::of(0)
+            : Decimal::mul($physical, $term->reference_unit_cost);
 
-        return new ConsignmentPosition($physical, $referenceValue, 0.0);
+        return new ConsignmentPosition($physical, $referenceValue);
     }
 }

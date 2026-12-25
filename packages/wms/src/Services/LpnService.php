@@ -4,6 +4,7 @@ namespace ESolution\InventoryWms\Services;
 
 use ESolution\Inventory\Models\Batch;
 use ESolution\Inventory\Models\StorageLocation;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryWms\Models\Lpn;
 use ESolution\InventoryWms\Models\LpnContent;
 use Illuminate\Support\Facades\DB;
@@ -26,11 +27,9 @@ final class LpnService
         return $lpn;
     }
 
-    public function add(int $lpnId, int $itemId, float $qty, ?int $batchId = null): LpnContent
+    public function add(int $lpnId, int $itemId, int|float|string $qty, ?int $batchId = null): LpnContent
     {
-        if ($qty <= 0) {
-            throw new \InvalidArgumentException('LPN quantity must be positive.');
-        }
+        $qty = self::positive($qty);
         if ($batchId !== null && ! Batch::query()->whereKey($batchId)->where('item_id', $itemId)->exists()) {
             throw new \DomainException('LPN batch belongs to a different item.');
         }
@@ -43,18 +42,16 @@ final class LpnService
                 'batch_scope_key' => $batchId ?? 0,
             ]);
             $content->batch_id = $batchId;
-            $content->qty = (float) ($content->qty ?? 0) + $qty;
+            $content->qty = Decimal::add($content->qty ?? 0, $qty);
             $content->save();
 
             return $content;
         });
     }
 
-    public function remove(int $lpnId, int $itemId, float $qty, ?int $batchId = null): ?LpnContent
+    public function remove(int $lpnId, int $itemId, int|float|string $qty, ?int $batchId = null): ?LpnContent
     {
-        if ($qty <= 0) {
-            throw new \InvalidArgumentException('LPN quantity must be positive.');
-        }
+        $qty = self::positive($qty);
 
         return DB::transaction(function () use ($lpnId, $itemId, $qty, $batchId): ?LpnContent {
             $content = LpnContent::query()
@@ -63,11 +60,11 @@ final class LpnService
                 ->where('batch_scope_key', $batchId ?? 0)
                 ->lockForUpdate()
                 ->firstOrFail();
-            if ((float) $content->qty < $qty) {
+            if (Decimal::cmp($content->qty, $qty) < 0) {
                 throw new \DomainException('LPN content cannot become negative.');
             }
-            $content->qty = (float) $content->qty - $qty;
-            if ((float) $content->qty === 0.0) {
+            $content->qty = Decimal::sub($content->qty, $qty);
+            if (Decimal::cmp($content->qty, 0) === 0) {
                 $content->delete();
 
                 return null;
@@ -88,6 +85,20 @@ final class LpnService
 
             return $lpn;
         });
+    }
+
+    private static function positive(int|float|string $qty): string
+    {
+        try {
+            $qty = Decimal::of($qty);
+        } catch (\DomainException) {
+            throw new \InvalidArgumentException('LPN quantity must be positive.');
+        }
+        if (Decimal::cmp($qty, 0) <= 0) {
+            throw new \InvalidArgumentException('LPN quantity must be positive.');
+        }
+
+        return $qty;
     }
 
     private function assertLocation(int $warehouseId, ?int $locationId): void

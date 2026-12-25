@@ -5,6 +5,7 @@ namespace ESolution\InventoryRetail\Services;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\PolicyOverride;
 use ESolution\Inventory\Models\StorageLocation;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryRetail\Models\ConsignmentTerm;
 use Illuminate\Support\Facades\DB;
 
@@ -15,7 +16,7 @@ final class ConsignmentTermsService
         string $supplierPartyType,
         string $supplierPartyId,
         ?int $locationId = null,
-        ?float $referenceUnitCost = null,
+        int|float|string|null $referenceUnitCost = null,
         ?string $periodicity = null,
     ): ConsignmentTerm {
         if (! (bool) config('inventory-retail.consignment.enabled', false)) {
@@ -28,8 +29,15 @@ final class ConsignmentTermsService
         if ($supplierPartyType === '' || $supplierPartyId === '') {
             throw new \InvalidArgumentException('Consignment supplier type and ID are required.');
         }
-        if ($referenceUnitCost !== null && $referenceUnitCost < 0) {
-            throw new \InvalidArgumentException('Consignment reference unit cost cannot be negative.');
+        if ($referenceUnitCost !== null) {
+            try {
+                $referenceUnitCost = Decimal::of($referenceUnitCost);
+            } catch (\DomainException) {
+                throw new \InvalidArgumentException('Consignment reference unit cost must be a decimal number.');
+            }
+            if (Decimal::cmp($referenceUnitCost, 0) < 0) {
+                throw new \InvalidArgumentException('Consignment reference unit cost cannot be negative.');
+            }
         }
         $periodicity ??= (string) config('inventory-retail.consignment.settlement.periodicity', 'monthly');
         if (! in_array($periodicity, ['per_sale', 'weekly', 'monthly'], true)) {

@@ -8,6 +8,7 @@ use ESolution\Inventory\Models\Organization;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Models\StockLock;
 use ESolution\Inventory\Models\StorageLocation;
+use ESolution\Inventory\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -19,9 +20,10 @@ final class StockLockService
 {
     private const COUNT_TYPES = ['stock_count', 'stock_opname'];
 
-    public function lock(int $itemId, string $scopeType, int $scopeId, float $qty, ?string $reason = null, ?\DateTimeInterface $expiresAt = null): StockLock
+    public function lock(int $itemId, string $scopeType, int $scopeId, int|float|string $qty, ?string $reason = null, ?\DateTimeInterface $expiresAt = null): StockLock
     {
-        if (! is_finite($qty) || $qty <= 0) {
+        $qty = Decimal::of($qty);
+        if (Decimal::cmp($qty, 0) <= 0) {
             throw new \DomainException('Locked quantity must be positive.');
         }
 
@@ -30,7 +32,7 @@ final class StockLockService
 
     public function freeze(?int $itemId, string $scopeType, int $scopeId, ?string $reason = null, ?\DateTimeInterface $expiresAt = null): StockLock
     {
-        return $this->create($itemId, $scopeType, $scopeId, 'freeze', 0.0, $reason, $expiresAt);
+        return $this->create($itemId, $scopeType, $scopeId, 'freeze', Decimal::of(0), $reason, $expiresAt);
     }
 
     /** Ends a lock or freeze; the row is kept (expired now) as history. Repeating it is a no-op. */
@@ -63,7 +65,7 @@ final class StockLockService
     }
 
     /** Called by posting for each stock movement, inside the posting transaction. */
-    public function assertMovementAllowed(DocumentLine $line, string $direction, string $documentType, float $baseQty): void
+    public function assertMovementAllowed(DocumentLine $line, string $direction, string $documentType, int|float|string $baseQty): void
     {
         if (in_array($documentType, self::COUNT_TYPES, true)) {
             return;
@@ -85,19 +87,19 @@ final class StockLockService
             $checks[] = [$locationId, $this->rackLocks($itemId, $locationId)];
         }
         foreach ($checks as [$rack, $locks]) {
-            $locked = (float) $locks->where('mode', 'quantity')->sum('locked_qty');
-            if ($locked <= 0) {
+            $locked = Decimal::of($locks->where('mode', 'quantity')->sum('locked_qty'));
+            if (Decimal::cmp($locked, 0) <= 0) {
                 continue;
             }
             [$onHand] = StockLedger::signedTotals(StockLedger::query()->where('item_id', $itemId)->where('warehouse_id', $warehouseId)
                 ->when($rack !== null, fn($query) => $query->where('storage_location_id', $rack)));
-            if ($onHand - $baseQty + 0.0000001 < $locked) {
+            if (Decimal::cmp(Decimal::sub($onHand, $baseQty), $locked) < 0) {
                 throw new \DomainException('Movement would consume locked stock.');
             }
         }
     }
 
-    private function create(?int $itemId, string $scopeType, int $scopeId, string $mode, float $qty, ?string $reason, ?\DateTimeInterface $expiresAt): StockLock
+    private function create(?int $itemId, string $scopeType, int $scopeId, string $mode, string $qty, ?string $reason, ?\DateTimeInterface $expiresAt): StockLock
     {
         return DB::transaction(function () use ($itemId, $scopeType, $scopeId, $mode, $qty, $reason, $expiresAt): StockLock {
             // Same order as posting (item, then warehouse) so the two never deadlock.
@@ -109,10 +111,10 @@ final class StockLockService
                 $rack = $scopeType === 'rack' ? $scopeId : null;
                 [$onHand] = StockLedger::signedTotals(StockLedger::query()->where('item_id', $itemId)->where('warehouse_id', $warehouseId)
                     ->when($rack !== null, fn($query) => $query->where('storage_location_id', $rack)));
-                $locked = (float) ($rack === null
+                $locked = ($rack === null
                     ? StockLock::query()->activeFor($itemId, $warehouseId)
                     : $this->rackLocks($itemId, $rack))->where('mode', 'quantity')->sum('locked_qty');
-                if ($onHand - $locked + 0.0000001 < $qty) {
+                if (Decimal::cmp(Decimal::sub($onHand, $locked), $qty) < 0) {
                     throw new \DomainException('Cannot lock more than the unlocked on-hand quantity.');
                 }
             }

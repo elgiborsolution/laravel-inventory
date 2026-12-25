@@ -297,6 +297,59 @@ applications that expose inventory endpoints must authorize them with
 
 ## Upgrading
 
+### 4.0 (from 3.x)
+
+Major release: quantity and money math now uses bcmath on decimal strings (6 decimals,
+half-up; division at 12 decimals before the final rounding) instead of float, in Core and
+in the bundled modules (`packages/*`, which now require Core `^4.0`). No migration.
+Compare returned values with `ESolution\Inventory\Support\Decimal::cmp()` or `bccomp()`,
+not `===` or float casts.
+
+- **Return types changed from float to string** (6-decimal numeric strings such as
+  `"8.000000"`). Arithmetic and loose comparisons (`<`, `==`) on them still work in PHP,
+  but strict checks (`=== 8.0`, `is_float()`) and JSON output (`"8.000000"` instead of
+  `8`) change:
+  - `StockAvailability::$onHandQty`, `$reservedQty`, `$lockedQty`, `$availableQty` and
+    `availableQty()`;
+  - `Inventory::valuation()` (`qty`, `value`), `movements()` (`qty`, `qty_bonus`,
+    `unit_cost`, `amount`) and every amount/quantity in `stockCard()` rows;
+  - `CostingResult::$quantity`, `$unitCost`, `$amount` and its allocations;
+  - `AccountingPostingData::$totalCost` and the `amount` of the journal lines sent to
+    laravel-accounting (which parses strings with bcmath);
+  - `Item::baseUnitsPer()`, `Item::toBaseQty()`, `KitService::componentQty()`,
+    `Reservation::$remaining_qty`, `StockLedger::signedTotals()`;
+  - the `_inventory_pricing` and `_stock_count` line metadata values;
+  - bundled modules: Project `AllocationData::$qty` and `AllocationTotals`, Retail
+    `ConsignmentPosition`, WMS `PickingRequest`/`PutAwayRequest`/`PickingSuggestion::$qty`,
+    `LocationInventory::quantity()` and `LocationCandidates::occupiedQty()`/`itemQty()`,
+    Manufacturing `BomComponentData::$qty`/`ProductionOrderData::$plannedQty`, Food
+    `RecipeComponentData::$qty`/`RecipeBatchData::$plannedQty`.
+  Decimal model attributes (Core ledgers, layers, document lines, stock cards,
+  reservations, locks, kit components, reorder rules, and the bundled modules' BOM/Recipe,
+  Production Order, WMS, consignment and Project models) are cast with
+  `ESolution\Inventory\Support\DecimalCast`: 6-decimal strings on every driver,
+  SQLite included (previously floats there, and `float` casts in the bundled modules).
+  A subclass that overrides `Item::baseUnitsPer()`/`toBaseQty()` with a `float` return
+  type must change it to `string`.
+- **Inputs accept `int|float|string`.** `LineData`, `ReservationConsumptionData`,
+  `reserve()`, `reserveKit()`, `release()`, `consume()`, `lock()` and the bundled modules'
+  quantity/cost parameters and DTOs take decimal strings;
+  pass strings for exact values (a float such as `123456789012.345678` has already lost
+  digits). Non-numeric strings, NaN, INF and scientific notation (`1e5`) are rejected.
+- `ReservationRepository::activeRemaining()` now returns `int|float|string`; existing
+  implementations returning `float` stay valid.
+- `CostingDriver::issue()`/`receipt()` take numeric strings (`string $quantity`, etc.)
+  instead of `float`. A custom driver must change those parameter types to `string` (or a
+  wider `int|float|string`) and should compute with `Decimal`/bcmath.
+- Idempotency hashes use canonical 6-decimal strings, so `5`, `5.0`, `'5'` and
+  `'5.000000'` are the same payload. Hashes of documents and reservation consumptions
+  posted under 3.x change: let in-flight retries finish (or abandon them) before
+  upgrading, or a retry spanning the upgrade is rejected as a different payload.
+- An issue that empties a costing pool now takes the pool's exact remaining value (FIFO
+  included, previously average costing only), so a pool at quantity 0 is worth exactly 0.
+  Receipt ledger amounts are the exact `qty × unitCost`; the layer unit cost is that amount
+  ÷ (paid + bonus quantity) rounded to 6 decimals.
+
 ### 3.1
 
 Run the new migrations. They add `inv_stock_locks.mode`, the reorder tables,

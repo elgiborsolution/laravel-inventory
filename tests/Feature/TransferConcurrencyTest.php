@@ -22,8 +22,8 @@ it('serializes competing transfers without overselling', function (): void {
     $results = concurrentStockOperations([['transfer', 'RACE-A'], ['transfer', 'RACE-B']]);
     expect(count(array_filter($results, fn($result) => isset($result['id']))))->toBe(1)
         ->and(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(1)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(2.0)
-        ->and(app(InventoryManager::class)->availability(1, 2)->onHandQty)->toBe(3.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('2.000000')
+        ->and(app(InventoryManager::class)->availability(1, 2)->onHandQty)->toBe('3.000000');
 });
 
 it('returns one transfer for simultaneous identical requests', function (): void {
@@ -37,5 +37,5 @@ it('returns one reversal for simultaneous cancellation requests', function (): v
     $results = concurrentStockOperations([['reverse', $transfer->id], ['reverse', $transfer->id]]);
     expect($results[0]['id'])->toBe($results[1]['id'])
         ->and(Document::where('reversal_of_id', $transfer->id)->count())->toBe(1)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(5.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('5.000000');
 });

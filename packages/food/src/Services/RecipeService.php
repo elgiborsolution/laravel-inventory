@@ -3,6 +3,7 @@
 namespace ESolution\InventoryFood\Services;
 
 use ESolution\Inventory\Models\Item;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryFood\DTO\RecipeComponentData;
 use ESolution\InventoryFood\Models\Recipe;
 use ESolution\InventoryFood\Models\RecipeComponent;
@@ -28,12 +29,17 @@ final class RecipeService
     /** @param list<RecipeComponentData> $components */
     public function createVersion(
         int $recipeId,
-        float $outputQty,
+        int|float|string $outputQty,
         array $components,
         ?string $effectiveFrom = null,
         ?string $effectiveTo = null,
     ): RecipeVersion {
-        if ($outputQty <= 0 || $components === []) {
+        try {
+            $outputQty = Decimal::of($outputQty);
+        } catch (\DomainException) {
+            throw new \InvalidArgumentException('A Recipe version requires positive output and at least one component.');
+        }
+        if (Decimal::cmp($outputQty, 0) <= 0 || $components === []) {
             throw new \InvalidArgumentException('A Recipe version requires positive output and at least one component.');
         }
 

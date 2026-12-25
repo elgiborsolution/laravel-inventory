@@ -311,14 +311,14 @@ Contoh tanpa penjelasan khusus menggunakan Accounting/Approval nonaktif.
 | LineData | Tipe / default | Fungsi dan aturan |
 |---|---|---|
 | `itemId`, `uomId`, `warehouseId` | int, wajib | ID barang, satuan, dan gudang Core. |
-| `qty` | float, wajib | Positif; khusus count adalah fisik >= 0. |
+| `qty` | int\|float\|string, wajib | Positif; khusus count adalah fisik >= 0. |
 | `storageLocationId` | ?int = null | Lokasi fisik; wajib bila costing scope rack. |
-| `qtyBonus` | float = 0 | Non-negatif, menambah qty fisik tetapi tidak menambah nilai tagihan. |
-| `unitCost` | ?float = null | Biaya masuk non-negatif; pembelian dapat menurunkannya dari harga bersih. |
+| `qtyBonus` | int\|float\|string = 0 | Non-negatif, menambah qty fisik tetapi tidak menambah nilai tagihan. |
+| `unitCost` | int\|float\|string\|null = null | Biaya masuk non-negatif; pembelian dapat menurunkannya dari harga bersih. |
 | `batchId`, `serialId` | ?int = null | Identitas tracking sesuai item. Serial mewakili tepat satu unit termasuk bonus. |
 | `meta` | array = [] | Metadata baris; `_inventory_pricing` dan `_stock_count` dicadangkan. |
-| `transactionPrice` | ?float = null | Harga per unit sebelum diskon; bukan otomatis termasuk pajak. |
-| `discountPerUnit` | float = 0 | Harus non-negatif, membutuhkan transactionPrice, tidak melebihi harga. |
+| `transactionPrice` | int\|float\|string\|null = null | Harga per unit sebelum diskon; bukan otomatis termasuk pajak. |
+| `discountPerUnit` | int\|float\|string = 0 | Harus non-negatif, membutuhkan transactionPrice, tidak melebihi harga. |
 
 Payload aplikasi untuk penerimaan:
 
@@ -401,7 +401,7 @@ gain memerlukan unitCost. Count tracked belum didukung.
 
 Semua method berikut menghasilkan model `Reservation`; contoh hasil merupakan
 proyeksi `id`, `status`, `reserved_qty`, `consumed_qty`, `released_qty`, dan accessor
-`remaining_qty` (cast kuantitas ke float). Kolom accessor tidak dijamin muncul pada
+`remaining_qty` (string desimal 6 digit sejak 4.0). Kolom accessor tidak dijamin muncul pada
 serialisasi model mentah.
 
 ```php
@@ -421,13 +421,13 @@ Proyeksi setelah ketiga panggilan:
 
 | Operasi | Parameter / default | Error dan retry |
 |---|---|---|
-| `reserve` | itemId:int, qty:float >0, warehouseId:int, sourceType/sourceId:string nonkosong | Membuat reservasi BARU setiap panggilan, bahkan source sama; deduplikasi pembuatan milik host. Stok kurang ditolak hanya jika kebijakan reservation diaktifkan. |
-| `release` | id:int, qty:?float=null (seluruh sisa) | Qty harus >0 dan <= sisa. Bukan operasi berkunci; pengulangan partial release melepas lagi, full release kedua ditolak. |
-| `consume` | id:int, qty:float >0, key:string 1 sampai 128 karakter, lineId:?int=null | Retry kunci sama + qty/line sama tidak menambah konsumsi; konflik ditolak. Tidak membuat ledger. |
+| `reserve` | itemId:int, qty:int|float|string >0, warehouseId:int, sourceType/sourceId:string nonkosong | Membuat reservasi BARU setiap panggilan, bahkan source sama; deduplikasi pembuatan milik host. Stok kurang ditolak hanya jika kebijakan reservation diaktifkan. |
+| `release` | id:int, qty:int|float|string|null=null (seluruh sisa) | Qty harus >0 dan <= sisa. Bukan operasi berkunci; pengulangan partial release melepas lagi, full release kedua ditolak. |
+| `consume` | id:int, qty:int|float|string >0, key:string 1 sampai 128 karakter, lineId:?int=null | Retry kunci sama + qty/line sama tidak menambah konsumsi; konflik ditolak. Tidak membuat ledger. |
 
 Untuk pengiriman nyata, gunakan `reservationConsumptions` pada posting keluar
 seperti contoh Atomic fulfillment; jangan consume dua kali. Setiap DTO memerlukan
-`reservationId:int`, `lineNo:int` mulai 1, `qty:float`, `idempotencyKey:string`.
+`reservationId:int`, `lineNo:int` mulai 1, `qty:int|float|string`, `idempotencyKey:string`.
 Source dokumen, barang, gudang, dan jumlah harus cocok. `ReservationService`
 menyediakan method yang sama, tetapi facade adalah pintu masuk aplikasi.
 
@@ -443,7 +443,7 @@ $rows = Inventory::stockCard(1, 1); // lokasi opsional sebagai argumen ketiga
 Contoh DTO availability diserialisasikan:
 
 ```json
-{"onHandQty":15,"reservedQty":2,"lockedQty":0,"availableQty":13}
+{"onHandQty":"15.000000","reservedQty":"2.000000","lockedQty":"0.000000","availableQty":"13.000000"}
 ```
 
 Contoh satu elemen **array asli** stockCard setelah 10 @40000 + 10 @50000, lalu
@@ -452,11 +452,11 @@ sale 5 @60000, Moving Average, tanpa reservasi/bonus/cost adjustment:
 ```json
 {
   "document_id":3,"document_line_id":3,"date":"2026-10-03","document_ref":"SI-001",
-  "description":"sale","direction":"out","qty":5,"signed_qty":-5,
-  "sales_price":60000,"discount_amount":0,"nett_price":60000,"total_trx":300000,
-  "in_amount":0,"out_amount":225000,"cogs":225000,"profit_unit":15000,"profit_amount":75000,
-  "balance_qty":15,"balance_amount":675000,"average_cost":0,"balance_average_cost":45000,
-  "running_total_sales":300000,"running_avg_sales":60000,"cost_adjustment_amount":0
+  "description":"sale","direction":"out","qty":"5.000000","signed_qty":"-5.000000",
+  "sales_price":"60000.000000","discount_amount":"0.000000","nett_price":"60000.000000","total_trx":"300000.000000",
+  "in_amount":"0.000000","out_amount":"225000.000000","cogs":"225000.000000","profit_unit":"15000.000000","profit_amount":"75000.000000",
+  "balance_qty":"15.000000","balance_amount":"675000.000000","average_cost":"0.000000","balance_average_cost":"45000.000000",
+  "running_total_sales":"300000.000000","running_avg_sales":"60000.000000","cost_adjustment_amount":"0.000000"
 }
 ```
 

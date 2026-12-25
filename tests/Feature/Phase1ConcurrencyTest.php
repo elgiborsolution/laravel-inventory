@@ -8,6 +8,7 @@ use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\Reservation;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\Inventory\Tests\Fakes\FakeApprovalWorkflowGateway;
 use Illuminate\Support\Facades\DB;
 
@@ -28,7 +29,7 @@ test('two workers cannot consume the same FIFO layer quantity', function (): voi
     expect(count(array_filter($results, fn($result) => isset($result['id']))))->toBe(1)
         ->and(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(1)
         ->and((float) CostLayer::query()->sole()->remaining_qty)->toBe(2.0)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(2.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('2.000000');
 });
 
 test('two workers cannot over-consume one reservation', function (): void {
@@ -83,7 +84,7 @@ test('two workers resuming one approved document post it exactly once', function
     expect($results[0]['id'] ?? null)->toBe($document->id)
         ->and($results[1]['id'] ?? null)->toBe($document->id)
         ->and(StockLedger::query()->whereIn('document_line_id', $document->lines()->select('id'))->count())->toBe(1)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(7.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('7.000000');
 });
 
 test('two workers syncing one document to accounting create exactly one journal', function (): void {
@@ -118,7 +119,7 @@ test('a concurrent stock lock and issue never leave locked quantity above on-han
     expect(count(array_filter($results, fn($result) => isset($result['id']))))->toBe(1)
         ->and(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(1);
     $availability = app(InventoryManager::class)->availability(1, 1);
-    expect($availability->onHandQty - $availability->lockedQty)->toBeGreaterThanOrEqual(0.0);
+    expect(Decimal::cmp($availability->onHandQty, $availability->lockedQty))->toBeGreaterThanOrEqual(0);
 });
 
 test('FR-07 concurrent kit issues sharing a component cannot oversell it', function (): void {
@@ -136,7 +137,7 @@ test('FR-07 concurrent kit issues sharing a component cannot oversell it', funct
     $onHand = $manager->availability(1, 1)->onHandQty;
     expect(count(array_filter($results, fn($result) => isset($result['id']))))->toBe(1)
         ->and(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(2)
-        ->and($onHand)->toBeGreaterThanOrEqual(0.0)
-        ->and((float) CostLayer::query()->where('item_id', 1)->sum('remaining_qty'))->toBe($onHand)
+        ->and(Decimal::cmp($onHand, 0))->toBeGreaterThanOrEqual(0)
+        ->and(Decimal::of(CostLayer::query()->where('item_id', 1)->sum('remaining_qty')))->toBe($onHand)
         ->and(StockLedger::query()->where('item_id', 10)->exists())->toBeFalse();
 });

@@ -80,9 +80,9 @@ $batch = $service->complete(
     actualComponentQtyByItem: [1 => 6], trxDate: '2026-10-08',
 );
 $result = ['id' => $batch->id, 'status' => $batch->status,
-    'actual_output_qty' => (float) $batch->actual_output_qty,
-    'actual_component_cost' => (float) $batch->actual_component_cost,
-    'output_unit_cost' => (float) $batch->output_unit_cost];
+    'actual_output_qty' => $batch->actual_output_qty,
+    'actual_component_cost' => $batch->actual_component_cost,
+    'output_unit_cost' => $batch->output_unit_cost];
 ```
 
 Jika biaya bahan 5000/unit, proyeksi hasil complete adalah:
@@ -94,11 +94,11 @@ Jika biaya bahan 5000/unit, proyeksi hasil complete adalah:
 | Method | Input / default | Hasil, efek, dan retry |
 |---|---|---|
 | `RecipeService::create` | code/name:string nonkosong, outputItemId:int | Model Recipe; membuat master, tidak idempotent berdasarkan request key. Kode duplikat dapat ditolak constraint. |
-| `createVersion` | ID master:int, outputQty:float >0, components:list<RecipeComponentData> tidak kosong; effectiveFrom/effectiveTo:?string=null | Model versi draft dengan components; setiap panggilan membuat versi baru. Component DTO: itemId/uomId:int, qty:float >0, sequence:int=0. |
+| `createVersion` | ID master:int, outputQty:int\|float\|string >0, components:list<RecipeComponentData> tidak kosong; effectiveFrom/effectiveTo:?string=null | Model versi draft dengan components; setiap panggilan membuat versi baru. Component DTO: itemId/uomId:int, qty:int\|float\|string >0, sequence:int=0. |
 | `publish` | versionId:int | Versi status published, data kemudian immutable. Pemanggilan ulang versi tersebut mengembalikan versi yang sudah aktif/published. |
 | `assertVersionItems` | Model versi | void; memeriksa output dan bahan masih aktif/diizinkan. Contoh `$definitions->assertVersionItems($version)`. |
 | `RecipeBatchService::create` | DTO RecipeBatchData di atas | Model batch status planned; belum ada perubahan stok. Nomor yang sudah ada memeriksa field identitas. |
-| `complete` | ID batch:int, actualOutputQty:float >0; actualComponentQtyByItem=[], componentLocationByItem=[], outputLocationId=null, trxDate=null (hari ini) | Model completed dengan cost dan referensi dokumen; konsumsi bahan + penerimaan hasil atomik. Retry completed mengembalikan hasil lama, tidak mengoreksi qty dengan payload baru. |
+| `complete` | ID batch:int, actualOutputQty:int\|float\|string >0; actualComponentQtyByItem=[], componentLocationByItem=[], outputLocationId=null, trxDate=null (hari ini) | Model completed dengan cost dan referensi dokumen; konsumsi bahan + penerimaan hasil atomik. Retry completed mengembalikan hasil lama, tidak mengoreksi qty dengan payload baru. |
 
 `actualComponentQtyByItem` berbentuk map itemId=>qty; key yang tidak ada di versi
 ditolak. Tanpa override, kebutuhan mengikuti plannedQty/outputQty versi. Kuantitas
@@ -111,7 +111,7 @@ menduplikasi item atau mengonsumsi outputnya sendiri, stok kurang, accounting ak
 `complete()` bukan endpoint edit produksi; buat alur koreksi host jika perlu.
 
 RecipeBatchData wajib: batchNo:string, recipeVersionId/organizationId/warehouseId:int,
-plannedQty:float. Opsional: mode='mts', sourceDocumentId/sourceLineId/outputBatchId=null,
+plannedQty:int|float|string. Opsional: mode='mts', sourceDocumentId/sourceLineId/outputBatchId=null,
 meta=[]. Mode mto membutuhkan sourceDocumentId dan sourceLineId Core. Bila output
 memerlukan batch, supply outputBatchId. `complete()` juga menerima
 `componentBatchByItem=[]` (itemId=>batchId) sebelum outputLocationId; gunakan named

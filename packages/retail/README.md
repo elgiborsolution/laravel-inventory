@@ -132,7 +132,7 @@ Proyeksi varian bila axis diurutkan ukuran lalu warna:
 DTO ConsignmentPosition untuk stok fisik 10:
 
 ```json
-{"physicalQty":10,"referenceValue":50000,"ownedValue":0}
+{"physicalQty":"10.000000","referenceValue":"50000.000000","ownedValue":"0.000000"}
 ```
 
 | Method | Parameter / contoh | Hasil dan efek |

@@ -218,23 +218,23 @@ $definition = $registry->get('sample_receipt');
 $known = $registry->has('sample_receipt'); // true
 
 $driver = new MovingAverageDriver();
-$receipt = $driver->receipt(10, 400000, 10, 50000);
+$receipt = $driver->receipt('10', '400000', '10', '50000'); // numeric string (sejak 4.0)
 $result = get_object_vars($receipt);
 ```
 
 DTO CostingResult dari receipt:
 
 ```json
-{"quantity":20,"unitCost":45000,"amount":900000,"allocations":[]}
+{"quantity":"20.000000","unitCost":"45000.000000","amount":"900000.000000","allocations":[]}
 ```
 
 | CostingDriver API | Contoh input | Hasil |
 |---|---|---|
 | `method()` | Tanpa parameter | ValuationMethod enum: fifo / moving_average / weighted_average. |
-| `receipt(currentQuantity,currentValue,quantity,unitCost)` | `(10,400000,10,50000)` | CostingResult sesuai driver; hasil contoh di atas untuk Moving Average. |
-| `issue(layers,quantity)` MovingAverage | `[['qty'=>20.0,'unit_cost'=>45000.0]], 5` | CostingResult quantity=5, unitCost=45000, amount=225000, allocations=[]. Input adalah active average layer. |
-| `issue` FIFO | `[['id'=>1,'qty'=>10.0,'unit_cost'=>40000.0],['id'=>2,'qty'=>10.0,'unit_cost'=>50000.0]], 15` | quantity=15, amount=650000, unitCost=650000/15; allocations berisi layer_id/qty/unit_cost (10 dari 1, 5 dari 2). |
-| `issue` WeightedAverage | `[['qty'=>10.0,'unit_cost'=>40000.0],['qty'=>10.0,'unit_cost'=>50000.0]], 5` | quantity=5, amount=225000, unitCost=45000, allocations=[]. Posting memakai `inventory.costing.weighted_average.basis` (`period`/`batch`). |
+| `receipt(currentQuantity,currentValue,quantity,unitCost)` | `('10','400000','10','50000')` (numeric string sejak 4.0) | CostingResult sesuai driver; hasil contoh di atas untuk Moving Average. |
+| `issue(layers,quantity)` MovingAverage | `[['qty'=>'20','unit_cost'=>'45000']], '5'` | CostingResult quantity="5.000000", unitCost="45000.000000", amount="225000.000000", allocations=[]. Input adalah active average layer. |
+| `issue` FIFO | `[['id'=>1,'qty'=>'10','unit_cost'=>'40000'],['id'=>2,'qty'=>'10','unit_cost'=>'50000']], '15'` | quantity=15, amount=650000, unitCost=650000/15; allocations berisi layer_id/qty/unit_cost (10 dari 1, 5 dari 2). |
+| `issue` WeightedAverage | `[['qty'=>'10','unit_cost'=>'40000'],['qty'=>'10','unit_cost'=>'50000']], '5'` | quantity=5, amount=225000, unitCost=45000, allocations=[]. Posting memakai `inventory.costing.weighted_average.basis` (`period`/`batch`). |
 
 Driver hanya menghitung, tidak menulis cost layer atau ledger. Qty tidak positif /
 ketersediaan tidak cukup dapat melempar exception. Jangan memanggil driver lalu

@@ -2,6 +2,7 @@
 
 namespace ESolution\InventoryManufacturing\Models;
 
+use ESolution\Inventory\Support\DecimalCast;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -13,10 +14,10 @@ class BomVersion extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'output_qty' => 'float',
         'effective_from' => 'date',
         'effective_to' => 'date',
         'activated_at' => 'datetime',
+        'output_qty' => DecimalCast::class,
     ];
 
     public function bom(): BelongsTo

@@ -4,11 +4,12 @@ namespace ESolution\InventoryProject\DTO;
 
 final class AllocationTotals
 {
+    /** Quantities are 6-decimal strings (float before 4.0). */
     public function __construct(
-        public readonly float $allocatedQty,
-        public readonly float $consumedQty,
-        public readonly float $releasedQty,
-        public readonly float $remainingQty,
+        public readonly string $allocatedQty,
+        public readonly string $consumedQty,
+        public readonly string $releasedQty,
+        public readonly string $remainingQty,
         public readonly int $allocationCount,
     ) {}
 }

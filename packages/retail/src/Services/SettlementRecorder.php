@@ -4,6 +4,7 @@ namespace ESolution\InventoryRetail\Services;
 
 use ESolution\Inventory\Events\DocumentPosted;
 use ESolution\Inventory\Models\DocumentLine;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryRetail\Models\ConsignmentSettlement;
 
 final class SettlementRecorder
@@ -39,7 +40,7 @@ final class SettlementRecorder
             'consignment_term_id' => $term->getKey(),
             'supplier_party_type' => $term->supplier_party_type,
             'supplier_party_id' => $term->supplier_party_id,
-            'qty_sold' => (float) $line->qty + (float) $line->qty_bonus,
+            'qty_sold' => Decimal::add($line->qty, $line->qty_bonus ?? 0),
             'sale_date' => $line->document()->value('trx_date'),
             'periodicity' => $term->settlement_periodicity,
             'status' => 'pending',

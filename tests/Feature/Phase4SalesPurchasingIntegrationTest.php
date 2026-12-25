@@ -48,9 +48,9 @@ test('AC4-01 sales confirmation reserves arbitrary source and only decreases ava
     $availability = $manager->availability(1, 1);
 
     expect($reservation->status)->toBe('active')
-        ->and($availability->onHandQty)->toBe(10.0)
-        ->and($availability->reservedQty)->toBe(4.0)
-        ->and($availability->availableQty())->toBe(6.0)
+        ->and($availability->onHandQty)->toBe('10.000000')
+        ->and($availability->reservedQty)->toBe('4.000000')
+        ->and($availability->availableQty())->toBe('6.000000')
         ->and(StockLedger::query()->count())->toBe($beforeLedger);
 });
 
@@ -166,10 +166,10 @@ test('AC4-03 release restores availability without stock ledger effects', functi
     $reservation = $manager->reserve(1, 5, 1, 'App\\Models\\SalesOrder', 'SO-AC4-03');
     $beforeLedger = StockLedger::query()->count();
 
-    expect($manager->availability(1, 1)->availableQty())->toBe(3.0);
+    expect($manager->availability(1, 1)->availableQty())->toBe('3.000000');
     $manager->release($reservation->getKey());
 
-    expect($manager->availability(1, 1)->availableQty())->toBe(8.0)
+    expect($manager->availability(1, 1)->availableQty())->toBe('8.000000')
         ->and($reservation->refresh()->status)->toBe('released')
         ->and(StockLedger::query()->count())->toBe($beforeLedger);
 });
@@ -201,13 +201,13 @@ test('AC4-05 repeated partial fulfillment closes only when exhausted', function 
         new ReservationConsumptionData($reservation->getKey(), 1, 4, 'SHIPMENT-1'),
     ]));
     expect($reservation->refresh()->status)->toBe('active')
-        ->and($reservation->remaining_qty)->toBe(6.0);
+        ->and($reservation->remaining_qty)->toBe('6.000000');
 
     $manager->post(phase4IssueData('AC4-05-GI-2', 'SO-AC4-05', 6, [
         new ReservationConsumptionData($reservation->getKey(), 1, 6, 'SHIPMENT-2'),
     ]));
     expect($reservation->refresh()->status)->toBe('consumed')
-        ->and($reservation->remaining_qty)->toBe(0.0)
+        ->and($reservation->remaining_qty)->toBe('0.000000')
         ->and($reservation->consumptions()->count())->toBe(2);
 });
 
@@ -286,9 +286,9 @@ test('stock locks are included in the available quantity calculation', function 
 
     $availability = app(InventoryManager::class)->availability(1, 1);
 
-    expect($availability->onHandQty)->toBe(10.0)
-        ->and($availability->lockedQty)->toBe(3.0)
-        ->and($availability->availableQty())->toBe(7.0);
+    expect($availability->onHandQty)->toBe('10.000000')
+        ->and($availability->lockedQty)->toBe('3.000000')
+        ->and($availability->availableQty())->toBe('7.000000');
 });
 
 test('parallel reservation availability enforcement', function (): void {

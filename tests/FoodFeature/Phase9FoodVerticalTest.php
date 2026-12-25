@@ -9,6 +9,7 @@ use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryFood\DTO\RecipeBatchData;
 use ESolution\InventoryFood\DTO\RecipeComponentData;
 use ESolution\InventoryFood\Models\RecipeBatch;
@@ -37,7 +38,7 @@ beforeEach(function (): void {
     }
 });
 
-function foodReceipt(int $itemId, float $qty, float $cost, string $externalId, ?int $batchId = null): Document
+function foodReceipt(int $itemId, int|float|string $qty, int|float|string $cost, string $externalId, ?int $batchId = null): Document
 {
     return app(InventoryManager::class)->post(new DocumentData(
         type: 'purchase_receipt',
@@ -119,8 +120,8 @@ test('AC9-02 Recipe document types use ordinary Core inbound and outbound action
         ->and($registry->get('recipe_receipt')->direction)->toBe('in')
         ->and($consumption->status->value)->toBe('posted')
         ->and($receipt->status->value)->toBe('posted')
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(2.0)
-        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe(1.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('2.000000')
+        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe('1.000000');
 });
 
 test('AC9-03 Made-to-Order transition hook creates exactly one RecipeBatch', function (): void {
@@ -144,7 +145,7 @@ test('AC9-03 Made-to-Order transition hook creates exactly one RecipeBatch', fun
         ->and($batch->mode)->toBe('mto')
         ->and((int) $batch->source_document_id)->toBe($source->id)
         ->and((int) $batch->source_line_id)->toBe($source->lines->firstOrFail()->id)
-        ->and($batch->planned_qty)->toBe(2.0);
+        ->and(Decimal::of($batch->planned_qty))->toBe('2.000000');
 });
 
 test('AC9-04 MTS RecipeBatch pairs consumption and receipt atomically and idempotently', function (): void {
@@ -161,8 +162,8 @@ test('AC9-04 MTS RecipeBatch pairs consumption and receipt atomically and idempo
         ->and($completed->receiptDocument->document_type)->toBe('recipe_receipt')
         ->and($retry->id)->toBe($completed->id)
         ->and(Document::query()->where('source_type', RecipeBatch::class)->count())->toBe(2)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(0.0)
-        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe(2.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('0.000000')
+        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe('2.000000');
 });
 
 test('RecipeBatch rolls back consumption when its paired receipt fails', function (): void {
@@ -179,7 +180,7 @@ test('RecipeBatch rolls back consumption when its paired receipt fails', functio
         ->and($batch->receipt_document_id)->toBeNull()
         ->and(Document::query()->where('source_type', RecipeBatch::class)->count())->toBe(0)
         ->and(StockLedger::query()->count())->toBe($ledgerBefore)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(2.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('2.000000');
 });
 
 test('AC9-05 Recipe output cost uses actual consumed component cost', function (): void {
@@ -191,8 +192,8 @@ test('AC9-05 Recipe output cost uses actual consumed component cost', function (
         ->whereIn('document_line_id', $completed->receiptDocument->lines()->select('id'))
         ->firstOrFail();
 
-    expect($completed->actual_component_cost)->toBe(35.0)
-        ->and($completed->output_unit_cost)->toBe(17.5)
+    expect(Decimal::of($completed->actual_component_cost))->toBe('35.000000')
+        ->and(Decimal::of($completed->output_unit_cost))->toBe('17.500000')
         ->and((float) $receiptLedger->amount)->toBe(35.0)
         ->and((float) $receiptLedger->unit_cost)->toBe(17.5);
 });
@@ -296,4 +297,15 @@ test('AC9-09 Food depends only on Core and has no sibling vertical dependency', 
             expect($dependency)->not->toStartWith('elgibor-solution/laravel-inventory-');
         }
     }
+});
+
+test('RecipeBatch output cost keeps a large IDR component cost exact', function (): void {
+    foodReceipt(1, 3, '123456789.123457', 'DEC-RAW');
+    $version = publishedFoodRecipe('DEC-RECIPE', componentQty: 1);
+    $batch = foodBatch('RB-DEC', $version->id, 3);
+    $completed = app(RecipeBatchService::class)->complete($batch->id, '3');
+
+    // float: persisted as 370370367.37038 / 123456789.12346
+    expect(Decimal::of($completed->actual_component_cost))->toBe('370370367.370371')
+        ->and(Decimal::of($completed->output_unit_cost))->toBe('123456789.123457');
 });

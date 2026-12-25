@@ -5,6 +5,7 @@ namespace ESolution\Inventory\Drivers\Costing;
 use ESolution\Inventory\Contracts\CostingDriver;
 use ESolution\Inventory\DTO\CostingResult;
 use ESolution\Inventory\Enums\ValuationMethod;
+use ESolution\Inventory\Support\Decimal;
 
 final class FifoDriver implements CostingDriver
 {
@@ -13,44 +14,47 @@ final class FifoDriver implements CostingDriver
         return ValuationMethod::FIFO;
     }
 
-    public function issue(array $layers, float $quantity): CostingResult
+    public function issue(array $layers, int|float|string $quantity): CostingResult
     {
-        $this->requirePositive($quantity);
+        $quantity = $this->requirePositive($quantity);
         $remaining = $quantity;
-        $amount = 0.0;
+        $amount = '0';
         $allocations = [];
 
         foreach ($layers as $layer) {
-            if ($remaining <= 0) {
+            if (Decimal::cmp($remaining, 0) <= 0) {
                 break;
             }
-            $taken = min($remaining, $layer['qty']);
-            if ($taken <= 0) {
+            $taken = Decimal::min($remaining, $layer['qty']);
+            if (Decimal::cmp($taken, 0) <= 0) {
                 continue;
             }
-            $amount += $taken * $layer['unit_cost'];
-            $allocations[] = ['layer_id' => $layer['id'], 'qty' => $taken, 'unit_cost' => $layer['unit_cost']];
-            $remaining -= $taken;
+            $amount = Decimal::add($amount, Decimal::mul($taken, $layer['unit_cost']));
+            $allocations[] = ['layer_id' => $layer['id'], 'qty' => $taken, 'unit_cost' => Decimal::of($layer['unit_cost'])];
+            $remaining = Decimal::sub($remaining, $taken);
         }
 
-        if ($remaining > 0) {
+        if (Decimal::cmp($remaining, 0) > 0) {
             throw new \DomainException('Insufficient cost layers.');
         }
 
-        return new CostingResult($quantity, $amount / $quantity, $amount, $allocations);
+        return new CostingResult($quantity, Decimal::div($amount, $quantity), $amount, $allocations);
     }
 
-    public function receipt(float $currentQuantity, float $currentValue, float $quantity, float $unitCost): CostingResult
+    public function receipt(int|float|string $currentQuantity, int|float|string $currentValue, int|float|string $quantity, int|float|string $unitCost): CostingResult
     {
-        $this->requirePositive($quantity);
+        $quantity = $this->requirePositive($quantity);
 
-        return new CostingResult($quantity, $unitCost, $quantity * $unitCost);
+        return new CostingResult($quantity, $unitCost, Decimal::mul($quantity, $unitCost));
     }
 
-    private function requirePositive(float $quantity): void
+    private function requirePositive(int|float|string $quantity): string
     {
-        if ($quantity <= 0) {
+        $quantity = Decimal::of($quantity);
+        if (Decimal::cmp($quantity, 0) <= 0) {
             throw new \InvalidArgumentException('Costing quantity must be positive.');
         }
+
+        return $quantity;
     }
 }

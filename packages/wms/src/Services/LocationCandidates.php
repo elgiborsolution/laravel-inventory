@@ -2,6 +2,7 @@
 
 namespace ESolution\InventoryWms\Services;
 
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryWms\DTO\PutAwayRequest;
 use ESolution\InventoryWms\Models\LocationProfile;
 use Illuminate\Database\Eloquent\Collection;
@@ -27,28 +28,28 @@ final class LocationCandidates
             ->values();
     }
 
-    public function occupiedQty(LocationProfile $profile): float
+    public function occupiedQty(LocationProfile $profile): string
     {
         return $this->inventory->quantity((int) $profile->storage_location_id);
     }
 
-    public function itemQty(LocationProfile $profile, int $itemId): float
+    public function itemQty(LocationProfile $profile, int $itemId): string
     {
         return $this->inventory->quantity((int) $profile->storage_location_id, $itemId);
     }
 
-    private function canFit(LocationProfile $profile, float $qty): bool
+    private function canFit(LocationProfile $profile, string $qty): bool
     {
         return $profile->capacity_qty === null
-            || $this->occupiedQty($profile) + $this->pendingInboundQty($profile) + $qty <= (float) $profile->capacity_qty;
+            || Decimal::cmp(Decimal::add(Decimal::add($this->occupiedQty($profile), $this->pendingInboundQty($profile)), $qty), $profile->capacity_qty) <= 0;
     }
 
-    private function pendingInboundQty(LocationProfile $profile): float
+    private function pendingInboundQty(LocationProfile $profile): string
     {
-        return (float) \ESolution\InventoryWms\Models\Task::query()
+        return Decimal::of(\ESolution\InventoryWms\Models\Task::query()
             ->where('to_location_id', $profile->storage_location_id)
             ->whereIn('type', ['put_away', 'cross_dock', 'replenishment'])
             ->whereIn('status', ['open', 'in_progress'])
-            ->sum('qty');
+            ->sum('qty'));
     }
 }

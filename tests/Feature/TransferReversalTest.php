@@ -9,6 +9,7 @@ use ESolution\Inventory\Models\CostLayer;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 
 beforeEach(function (): void {
@@ -30,8 +31,8 @@ it('transfers FIFO slices without changing total inventory value and retries onc
     $manager = app(InventoryManager::class);
     $transfer = $manager->transfer(tentTransfer());
     expect($manager->transfer(tentTransfer())->id)->toBe($transfer->id)
-        ->and($manager->availability(1, 1)->onHandQty)->toBe(3.0)
-        ->and($manager->availability(1, 2)->onHandQty)->toBe(3.0)
+        ->and($manager->availability(1, 1)->onHandQty)->toBe('3.000000')
+        ->and($manager->availability(1, 2)->onHandQty)->toBe('3.000000')
         ->and((float) DB::table('inv_stock_cards')->where('scope_id', 1)->value('running_value'))->toBe(60.0)
         ->and((float) DB::table('inv_stock_cards')->where('scope_id', 2)->value('running_value'))->toBe(40.0)
         ->and(CostLayer::where('scope_id', 2)->orderBy('id')->pluck('unit_cost')->map(fn($v) => (float) $v)->all())->toBe([10.0, 20.0])
@@ -49,8 +50,8 @@ it('reverses a transfer exactly and prevents a second reversal', function (): vo
     $reversal = $manager->reverse($request);
     expect($manager->reverse($request)->id)->toBe($reversal->id)
         ->and($transfer->fresh()->status)->toBe(DocumentStatus::REVERSED)
-        ->and($manager->availability(1, 1)->onHandQty)->toBe(6.0)
-        ->and($manager->availability(1, 2)->onHandQty)->toBe(0.0)
+        ->and($manager->availability(1, 1)->onHandQty)->toBe('6.000000')
+        ->and($manager->availability(1, 2)->onHandQty)->toBe('0.000000')
         ->and((float) DB::table('inv_stock_cards')->where('scope_id', 1)->value('running_value'))->toBe(100.0)
         ->and((float) DB::table('inv_stock_cards')->where('scope_id', 2)->value('running_value'))->toBe(0.0)
         ->and(StockLedger::orderBy('id')->limit(count($originalLedger))->get()->toArray())->toBe($originalLedger);
@@ -67,17 +68,17 @@ it('blocks cancellation after damage and allows it after damage reversal', funct
     expect(fn() => $manager->reverse(new ReversalRequest($transfer->id, 'Cancel')))->toThrow(DomainException::class)
         ->and(Document::count())->toBe($count)
         ->and($transfer->fresh()->status)->toBe(DocumentStatus::POSTED)
-        ->and($manager->availability(1, 2)->onHandQty)->toBe(2.0);
+        ->and($manager->availability(1, 2)->onHandQty)->toBe('2.000000');
     $manager->reverse(new ReversalRequest($damage->id, 'Correct damage'));
     $manager->reverse(new ReversalRequest($transfer->id, 'Cancel'));
-    expect($manager->availability(1, 1)->onHandQty)->toBe(8.0);
+    expect($manager->availability(1, 1)->onHandQty)->toBe('8.000000');
 });
 
 it('reverses purchase receipts including blended bonus cost', function (): void {
     $receipt = $this->postReceipt(4, 15, 2);
     $manager = app(InventoryManager::class);
     $manager->reverse(new ReversalRequest($receipt->id, 'Wrong receipt'));
-    expect($manager->availability(1, 1)->onHandQty)->toBe(0.0)
+    expect($manager->availability(1, 1)->onHandQty)->toBe('0.000000')
         ->and((float) CostLayer::sum('remaining_qty'))->toBe(0.0)
         ->and((float) DB::table('inv_stock_cards')->value('running_value'))->toBe(0.0);
 });
@@ -89,8 +90,8 @@ it('rolls back all transfer legs when a later line lacks stock', function (): vo
     expect(fn() => $manager->transfer($input))->toThrow(DomainException::class)
         ->and(Document::count())->toBe(1)
         ->and(StockLedger::count())->toBe(1)
-        ->and($manager->availability(1, 1)->onHandQty)->toBe(5.0)
-        ->and($manager->availability(1, 2)->onHandQty)->toBe(0.0);
+        ->and($manager->availability(1, 1)->onHandQty)->toBe('5.000000')
+        ->and($manager->availability(1, 2)->onHandQty)->toBe('0.000000');
 });
 
 it('rolls back a schedule correction if its replacement fails', function (): void {
@@ -103,7 +104,7 @@ it('rolls back a schedule correction if its replacement fails', function (): voi
     }))->toThrow(DomainException::class)
         ->and($transfer->fresh()->status)->toBe(DocumentStatus::POSTED)
         ->and(Document::whereNotNull('reversal_of_id')->count())->toBe(0)
-        ->and($manager->availability(1, 2)->onHandQty)->toBe(3.0);
+        ->and($manager->availability(1, 2)->onHandQty)->toBe('3.000000');
 });
 
 it('protects reservations when transferring and reversing receipts', function (): void {
@@ -112,7 +113,7 @@ it('protects reservations when transferring and reversing receipts', function ()
     $manager->reserve(1, 4, 1, 'sales_order', '1');
     expect(fn() => $manager->transfer(tentTransfer()))->toThrow(DomainException::class);
     expect(fn() => $manager->reverse(new ReversalRequest($receipt->id, 'Cancel')))->toThrow(DomainException::class);
-    expect($manager->availability(1, 1)->onHandQty)->toBe(5.0);
+    expect($manager->availability(1, 1)->onHandQty)->toBe('5.000000');
 });
 
 it('fails closed for unsupported costing and bridges', function (): void {
@@ -159,7 +160,7 @@ it('reverses rack-scoped average-cost and batch-tracked documents exactly and re
     $before = $balance();
     $reversal = app(InventoryManager::class)->reverse(new ReversalRequest($issue->id, 'Wrong quantity'));
     expect($reversal->reversal_of_id)->toBe($issue->id)
-        ->and($balance())->toBe(['item_id' => 1, 'qty' => $before['qty'] + 4, 'value' => 1000.0])
+        ->and($balance())->toBe(['item_id' => 1, 'qty' => Decimal::add($before['qty'], 4), 'value' => '1000.000000'])
         ->and(DB::table('inv_stock_ledgers')->where('document_line_id', $reversal->lines()->value('id'))->value('storage_location_id'))->toBe(10);
 
     // An issue sits between receipt 2 and its reversal. FIFO restores receipt 2's untouched layer exactly;
@@ -167,11 +168,11 @@ it('reverses rack-scoped average-cost and batch-tracked documents exactly and re
     $reverseSecond = fn() => app(InventoryManager::class)->reverse(new ReversalRequest($second->id, 'Duplicate receipt'));
     if ($method === 'fifo') {
         $reverseSecond();
-        expect($balance())->toBe(['item_id' => 1, 'qty' => 10.0, 'value' => 400.0])
+        expect($balance())->toBe(['item_id' => 1, 'qty' => '10.000000', 'value' => '400.000000'])
             ->and($second->fresh()->status->value)->toBe('reversed');
     } else {
         expect($reverseSecond)->toThrow(DomainException::class, 'has moved since')
-            ->and($balance())->toBe(['item_id' => 1, 'qty' => 20.0, 'value' => 1000.0])
+            ->and($balance())->toBe(['item_id' => 1, 'qty' => '20.000000', 'value' => '1000.000000'])
             ->and($second->fresh()->status->value)->toBe('posted');
     }
     expect($issue->fresh()->status->value)->toBe('reversed');

@@ -10,6 +10,7 @@ use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\Organization;
 use ESolution\Inventory\Models\Reservation;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use ESolution\InventoryProject\DTO\AllocationData;
 use ESolution\InventoryProject\Models\ProjectAllocation;
 use ESolution\InventoryProject\Models\ProjectReallocation;
@@ -24,7 +25,7 @@ final class ProjectAllocationService
         return DB::transaction(fn(): ProjectAllocation => $this->createAllocation($data), 3);
     }
 
-    public function replenish(int $sourceAllocationId, string $allocationNo, float $qty, array $meta = []): ProjectAllocation
+    public function replenish(int $sourceAllocationId, string $allocationNo, int|float|string $qty, array $meta = []): ProjectAllocation
     {
         return DB::transaction(function () use ($sourceAllocationId, $allocationNo, $qty, $meta): ProjectAllocation {
             $source = ProjectAllocation::query()->lockForUpdate()->findOrFail($sourceAllocationId);
@@ -50,10 +51,11 @@ final class ProjectAllocationService
         string $destinationAllocationNo,
         int $destinationSiteId,
         int $destinationWarehouseId,
-        float $qty,
+        int|float|string $qty,
         array $meta = [],
     ): ProjectReallocation {
-        if ($reallocationNo === '' || $qty <= 0) {
+        $qty = self::quantity($qty, 'Project reallocation requires identity and positive quantity.');
+        if ($reallocationNo === '') {
             throw new \InvalidArgumentException('Project reallocation requires identity and positive quantity.');
         }
 
@@ -74,7 +76,7 @@ final class ProjectAllocationService
             if ($existing !== null) {
                 $destination = ProjectAllocation::query()->findOrFail($existing->destination_allocation_id);
                 if ((int) $existing->source_allocation_id !== $sourceAllocationId
-                    || (float) $existing->qty !== $qty
+                    || Decimal::cmp($existing->qty, $qty) !== 0
                     || $destination->allocation_no !== $destinationAllocationNo
                     || (int) $destination->site_id !== $destinationSiteId
                     || (int) $destination->warehouse_id !== $destinationWarehouseId) {
@@ -85,7 +87,7 @@ final class ProjectAllocationService
             }
 
             $sourceReservation = Reservation::query()->lockForUpdate()->findOrFail($source->reservation_id);
-            if ($source->status !== 'active' || $qty > $sourceReservation->remaining_qty) {
+            if ($source->status !== 'active' || Decimal::cmp($qty, $sourceReservation->remaining_qty) > 0) {
                 throw new \DomainException('Project reallocation exceeds the active source allocation balance.');
             }
 
@@ -102,7 +104,7 @@ final class ProjectAllocationService
                 sourceAllocationId: (int) $source->getKey(),
                 meta: $meta,
             ));
-            $source->status = $sourceReservation->refresh()->remaining_qty <= 0 ? 'reallocated' : 'active';
+            $source->status = Decimal::cmp($sourceReservation->refresh()->remaining_qty, 0) <= 0 ? 'reallocated' : 'active';
             $source->save();
 
             return ProjectReallocation::query()->create([
@@ -116,14 +118,15 @@ final class ProjectAllocationService
 
     public function draw(
         int $allocationId,
-        float $qty,
+        int|float|string $qty,
         string $externalId,
         ?string $trxDate = null,
         ?int $storageLocationId = null,
         ?int $batchId = null,
         ?int $serialId = null,
     ): Document {
-        if ($qty <= 0 || $externalId === '') {
+        $qty = self::quantity($qty, 'Project material draw requires positive quantity and an external ID.');
+        if ($externalId === '') {
             throw new \InvalidArgumentException('Project material draw requires positive quantity and an external ID.');
         }
 
@@ -170,7 +173,7 @@ final class ProjectAllocationService
                 )],
             ));
 
-            $allocation->status = $reservation->refresh()->remaining_qty <= 0 ? 'consumed' : 'active';
+            $allocation->status = Decimal::cmp($reservation->refresh()->remaining_qty, 0) <= 0 ? 'consumed' : 'active';
             $allocation->save();
 
             return $document;
@@ -192,7 +195,7 @@ final class ProjectAllocationService
         if ($existing !== null) {
             return $this->assertSamePayload($existing, $data);
         }
-        if ($this->inventory->availability($data->itemId, $data->warehouseId)->availableQty() < $data->qty) {
+        if (Decimal::cmp($this->inventory->availability($data->itemId, $data->warehouseId)->availableQty(), $data->qty) < 0) {
             throw new \DomainException('Insufficient available stock for Project allocation.');
         }
 
@@ -217,6 +220,21 @@ final class ProjectAllocationService
             'status' => 'active',
             'meta' => $data->meta,
         ])->load('site', 'warehouse', 'item', 'reservation');
+    }
+
+    /** Positive 6-decimal quantity, or InvalidArgumentException($error). */
+    private static function quantity(int|float|string $qty, string $error): string
+    {
+        try {
+            $qty = Decimal::of($qty);
+        } catch (\DomainException) {
+            throw new \InvalidArgumentException($error);
+        }
+        if (Decimal::cmp($qty, 0) <= 0) {
+            throw new \InvalidArgumentException($error);
+        }
+
+        return $qty;
     }
 
     private function assertSiteWarehouse(int $siteId, int $warehouseId): void
@@ -252,7 +270,7 @@ final class ProjectAllocationService
             && (int) $allocation->site_id === $data->siteId
             && (int) $allocation->warehouse_id === $data->warehouseId
             && (int) $allocation->item_id === $data->itemId
-            && (float) $reservation->reserved_qty === $data->qty
+            && Decimal::cmp($reservation->reserved_qty, $data->qty) === 0
             && $allocation->kind === $data->kind
             && ($allocation->source_allocation_id === null ? null : (int) $allocation->source_allocation_id) === $data->sourceAllocationId;
         if (! $same) {

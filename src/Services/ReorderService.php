@@ -5,6 +5,7 @@ namespace ESolution\Inventory\Services;
 use ESolution\Inventory\Events\ReorderPointReached;
 use ESolution\Inventory\Models\ReorderNotification;
 use ESolution\Inventory\Models\ReorderRule;
+use ESolution\Inventory\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -24,7 +25,7 @@ final class ReorderService
                 $rule = ReorderRule::query()->lockForUpdate()->findOrFail($rule->id);
                 $available = $this->availability->forItem((int) $rule->item_id, (int) $rule->warehouse_id)->availableQty();
                 $open = ReorderNotification::query()->where('open_key', $rule->id)->first();
-                if ($available > (float) $rule->reorder_point) {
+                if (Decimal::cmp($available, $rule->reorder_point) > 0) {
                     $open?->forceFill(['open_key' => null, 'resolved_at' => now()])->save();
 
                     return null;
