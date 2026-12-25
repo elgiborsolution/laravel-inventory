@@ -5,6 +5,7 @@ use ESolution\Inventory\DTO\LineData;
 use ESolution\Inventory\Models\CostLayer;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 
 beforeEach(function (): void {
@@ -42,7 +43,7 @@ it('converts a received UOM to base quantity and base unit cost', function (): v
         ->and((float) $entry->qty_bonus)->toBe(12.0)
         ->and(round((float) $entry->amount, 6))->toBe(600.0)
         ->and((float) CostLayer::query()->sole()->remaining_qty)->toBe(132.0)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(132.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('132.000000');
 });
 
 it('receives 10 BOX of 12 as 120 base units at unit cost divided by 12', function (): void {
@@ -59,7 +60,7 @@ it('issues a converted UOM in base units and supports inverse conversion rows', 
     correctnessPost('goods_issue', 'GI-BOX', new LineData(1, 2, 1, 1));
     correctnessPost('goods_issue', 'GI-DOZEN', new LineData(1, 4, 1, 2));
 
-    expect(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(84.0)
+    expect(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('84.000000')
         ->and((float) StockLedger::query()->where('direction', 'out')->sum('amount'))->toBe(180.0);
 });
 
@@ -83,7 +84,7 @@ it('does not let a goods issue consume stock reserved for another source', funct
     // The reservation owner may issue its own reserved quantity.
     correctnessPost('goods_issue', 'GI-A', new LineData(1, 1, 1, 8), 'SO-A');
 
-    expect($manager->availability(1, 1)->onHandQty)->toBe(0.0);
+    expect($manager->availability(1, 1)->onHandQty)->toBe('0.000000');
 });
 
 it('dates a negative cost layer by the document date, not the wall clock', function (): void {
@@ -103,20 +104,19 @@ it('aggregates balances in SQL with the same result as summing every ledger row'
     $this->postIssue(20, externalId: 'GI-NEG');
     $this->postReceipt(4, 7, externalId: 'GR-3');
 
-    $qty = 0.0;
-    $value = 0.0;
+    $qty = Decimal::of(0);
+    $value = Decimal::of(0);
     foreach (StockLedger::query()->where('item_id', 1)->where('warehouse_id', 1)->get() as $entry) {
-        $sign = $entry->direction === 'in' ? 1 : -1;
-        $qty += $sign * (float) $entry->qty;
-        $value += $sign * (float) $entry->amount;
+        $qty = $entry->direction === 'in' ? Decimal::add($qty, $entry->qty) : Decimal::sub($qty, $entry->qty);
+        $value = $entry->direction === 'in' ? Decimal::add($value, $entry->amount) : Decimal::sub($value, $entry->amount);
     }
-    $adjustments = (float) DB::table('inv_cost_adjustments')->sum('amount_delta');
+    $adjustments = Decimal::of(DB::table('inv_cost_adjustments')->sum('amount_delta'));
 
     expect(StockLedger::signedTotals(StockLedger::query()->where('item_id', 1)->where('warehouse_id', 1)))
-        ->toBe([round($qty, 6), round($value, 6)]);
+        ->toBe([$qty, $value]);
     $card = DB::table('inv_stock_cards')->where('item_id', 1)->sole();
-    expect(round((float) $card->running_qty, 6))->toBe(round($qty, 6))
-        ->and(round((float) $card->running_value, 6))->toBe(round($value - $adjustments, 6));
+    expect(Decimal::of($card->running_qty))->toBe($qty)
+        ->and(Decimal::of($card->running_value))->toBe(Decimal::sub($value, $adjustments));
 });
 
 it('still books stock counts and write-offs when stock is reserved', function (): void {
@@ -126,7 +126,7 @@ it('still books stock counts and write-offs when stock is reserved', function ()
     correctnessPost('negative_adjustment', 'ADJ-DAMAGE', new LineData(1, 1, 1, 4));
     app(InventoryManager::class)->post(new DocumentData('stock_count', 1, '2026-09-02', [new LineData(1, 1, 1, 5)], externalId: 'COUNT'));
 
-    expect(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(5.0);
+    expect(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('5.000000');
 });
 
 it('links a reservation to a converted UOM line in base units', function (): void {
@@ -151,7 +151,7 @@ it('rounds converted quantities to the ledger precision', function (): void {
     DB::table('inv_uoms')->insert(['id' => 5, 'code' => 'DECI', 'name' => 'Tenth']);
     DB::table('inv_uom_conversions')->insert(['item_id' => 1, 'from_uom_id' => 5, 'to_uom_id' => 1, 'factor' => 0.1]);
 
-    expect(ESolution\Inventory\Models\Item::query()->findOrFail(1)->toBaseQty(3, 5))->toBe(0.3);
+    expect(ESolution\Inventory\Models\Item::query()->findOrFail(1)->toBaseQty(3, 5))->toBe('0.300000');
 });
 
 it('requires the base UOM for batch- or serial-tracked lines', function (): void {

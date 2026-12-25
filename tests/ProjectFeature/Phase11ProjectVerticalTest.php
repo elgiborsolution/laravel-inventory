@@ -163,9 +163,9 @@ test('AC11-04 reallocation is explicit atomic and balance-safe', function (): vo
         ->and((int) $reallocation->destination_allocation_id)->toBe($destination->id)
         ->and($destination->kind)->toBe('reallocation')
         ->and((float) $source->reservation->refresh()->released_qty)->toBe(3.0)
-        ->and($source->reservation->remaining_qty)->toBe(1.0)
+        ->and($source->reservation->remaining_qty)->toBe('1.000000')
         ->and((float) $destination->reservation->reserved_qty)->toBe(3.0)
-        ->and($destination->reservation->remaining_qty)->toBe(3.0);
+        ->and($destination->reservation->remaining_qty)->toBe('3.000000');
 });
 
 test('AC11-05 partial draws consume the exact remaining Reservation through linked Goods Issues', function (): void {
@@ -177,7 +177,7 @@ test('AC11-05 partial draws consume the exact remaining Reservation through link
 
     expect($retry->id)->toBe($first->id)
         ->and((float) $allocation->reservation->refresh()->consumed_qty)->toBe(5.0)
-        ->and($allocation->reservation->remaining_qty)->toBe(1.0)
+        ->and($allocation->reservation->remaining_qty)->toBe('1.000000')
         ->and($allocation->refresh()->status)->toBe('active')
         ->and(ReservationConsumption::query()->where('reservation_id', $allocation->reservation_id)->pluck('qty')->map(fn($qty): float => (float) $qty)->all())->toBe([2.0, 3.0]);
 
@@ -185,7 +185,7 @@ test('AC11-05 partial draws consume the exact remaining Reservation through link
     expect($allocation->reservation->refresh()->status)->toBe('consumed')
         ->and($allocation->refresh()->status)->toBe('consumed')
         ->and((float) ReservationConsumption::query()->where('reservation_id', $allocation->reservation_id)->sum('qty'))->toBe(6.0)
-        ->and(app(InventoryManager::class)->availability(1, 4)->onHandQty)->toBe(14.0);
+        ->and(app(InventoryManager::class)->availability(1, 4)->onHandQty)->toBe('14.000000');
 });
 
 test('AC11-06 reporting totals allocation consumption release and remaining from exact records', function (): void {
@@ -220,7 +220,7 @@ test('allocation locking and availability checks prevent oversubscription', func
         ->toThrow(DomainException::class, 'Insufficient available stock')
         ->and(ProjectAllocation::query()->count())->toBe(1)
         ->and(Reservation::query()->count())->toBe(1)
-        ->and(app(InventoryManager::class)->availability(1, 4)->availableQty)->toBe(5.0);
+        ->and(app(InventoryManager::class)->availability(1, 4)->availableQty)->toBe('5.000000');
 });
 
 test('AC11-07 Project introduces no stock movement costing or document behavior', function (): void {

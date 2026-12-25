@@ -83,8 +83,8 @@ test('AC5-02 sibling variant availability and Stock Cards remain isolated', func
     retailPost($redSmall->id, 'sales_delivery', 2, 'AC5-02-RED-SALE');
 
     $manager = app(InventoryManager::class);
-    expect($manager->availability($redSmall->id, 1)->onHandQty)->toBe(0.0)
-        ->and($manager->availability($blueSmall->id, 1)->onHandQty)->toBe(3.0)
+    expect($manager->availability($redSmall->id, 1)->onHandQty)->toBe('0.000000')
+        ->and($manager->availability($blueSmall->id, 1)->onHandQty)->toBe('3.000000')
         ->and((float) DB::table('inv_stock_cards')->where('item_id', $blueSmall->id)->value('running_qty'))->toBe(3.0);
 });
 
@@ -221,7 +221,7 @@ test('AC5-08 E-Commerce reuses Core Reservation and atomic fulfillment unchanged
 
     expect($sale->status)->toBe(DocumentStatus::POSTED)
         ->and($reservation->refresh()->status)->toBe('consumed')
-        ->and($reservation->remaining_qty)->toBe(0.0);
+        ->and($reservation->remaining_qty)->toBe('0.000000');
 });
 
 test('Retail operates with both optional bridges disabled and has no sibling dependency', function (): void {

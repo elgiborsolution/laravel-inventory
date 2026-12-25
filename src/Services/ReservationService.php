@@ -9,6 +9,7 @@ use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\Reservation;
 use ESolution\Inventory\Models\ReservationConsumption;
+use ESolution\Inventory\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 
 class ReservationService
@@ -21,12 +22,13 @@ class ReservationService
 
     public function reserve(
         int $itemId,
-        float $qty,
+        int|float|string $qty,
         int $warehouseId,
         string $sourceType,
         string $sourceId,
     ): Reservation {
-        if ($qty <= 0) {
+        $qty = Decimal::of($qty);
+        if (Decimal::cmp($qty, 0) <= 0) {
             throw new \InvalidArgumentException('Reservation quantity must be positive.');
         }
         if ($sourceType === '' || $sourceId === '') {
@@ -46,7 +48,7 @@ class ReservationService
             $appliesTo = (array) config('inventory.policies.negative_stock.applies_to', ['goods_issue']);
             if (config('inventory.policies.negative_stock.mode', 'block') === 'block'
                 && in_array('reservation', $appliesTo, true)
-                && $qty > $this->availability->forItem($itemId, $warehouseId)->availableQty()) {
+                && Decimal::cmp($qty, $this->availability->forItem($itemId, $warehouseId)->availableQty()) > 0) {
                 throw new \DomainException('Insufficient available stock for reservation.');
             }
 
@@ -61,25 +63,30 @@ class ReservationService
         }, 3);
     }
 
-    public function release(int $id, ?float $qty = null): Reservation
+    public function release(int $id, int|float|string|null $qty = null): Reservation
     {
+        $qty = $qty === null ? null : Decimal::of($qty);
+
         return DB::transaction(function () use ($id, $qty): Reservation {
             $reservation = $this->repository->lockForUpdate($id);
-            $amount = $qty ?? $reservation->remaining_qty;
-            if ($amount <= 0 || $amount > $reservation->remaining_qty) {
+            $remaining = $reservation->remaining_qty;
+            $amount = $qty ?? $remaining;
+            if (Decimal::cmp($amount, 0) <= 0 || Decimal::cmp($amount, $remaining) > 0) {
                 throw new \DomainException('Invalid reservation release quantity.');
             }
 
-            $reservation->released_qty = (float) $reservation->released_qty + $amount;
-            $reservation->status = $reservation->remaining_qty - $amount <= 0 ? 'released' : 'active';
+            $reservation->released_qty = Decimal::add($reservation->released_qty ?? 0, $amount);
+            $reservation->status = Decimal::cmp($remaining, $amount) <= 0 ? 'released' : 'active';
             $reservation->save();
 
             return $reservation->refresh();
         }, 3);
     }
 
-    public function consume(int $id, float $qty, string $key, ?int $lineId = null): Reservation
+    public function consume(int $id, int|float|string $qty, string $key, ?int $lineId = null): Reservation
     {
+        $qty = Decimal::of($qty);
+
         return DB::transaction(function () use ($id, $qty, $key, $lineId): Reservation {
             $reservation = $this->repository->lockForUpdate($id);
             $this->validateConsumptionInput($qty, $key);
@@ -89,7 +96,7 @@ class ReservationService
                 ->where('idempotency_key', $key)
                 ->first();
             if ($existing !== null) {
-                if ((float) $existing->qty !== $qty
+                if (Decimal::cmp($existing->qty, $qty) !== 0
                     || ($existing->document_line_id === null ? null : (int) $existing->document_line_id) !== $lineId) {
                     throw new \DomainException('Reservation fulfillment key was reused with a different payload.');
                 }
@@ -101,7 +108,8 @@ class ReservationService
             if ($line !== null) {
                 $this->validateDocumentLink($reservation, $line, $qty);
             }
-            if ($qty > $reservation->remaining_qty) {
+            $remaining = $reservation->remaining_qty;
+            if (Decimal::cmp($qty, $remaining) > 0) {
                 throw new \DomainException('Reservation consumption exceeds remaining quantity.');
             }
 
@@ -112,17 +120,17 @@ class ReservationService
                 'qty' => $qty,
                 'created_at' => now(),
             ]);
-            $reservation->consumed_qty = (float) $reservation->consumed_qty + $qty;
-            $reservation->status = $reservation->remaining_qty - $qty <= 0 ? 'consumed' : 'active';
+            $reservation->consumed_qty = Decimal::add($reservation->consumed_qty ?? 0, $qty);
+            $reservation->status = Decimal::cmp($remaining, $qty) <= 0 ? 'consumed' : 'active';
             $reservation->save();
 
             return $reservation->refresh();
         }, 3);
     }
 
-    private function validateConsumptionInput(float $qty, string $key): void
+    private function validateConsumptionInput(string $qty, string $key): void
     {
-        if ($qty <= 0) {
+        if (Decimal::cmp($qty, 0) <= 0) {
             throw new \DomainException('Reservation consumption quantity must be positive.');
         }
         if ($key === '' || strlen($key) > 128) {
@@ -130,7 +138,7 @@ class ReservationService
         }
     }
 
-    private function validateDocumentLink(Reservation $reservation, DocumentLine $line, float $qty): void
+    private function validateDocumentLink(Reservation $reservation, DocumentLine $line, string $qty): void
     {
         if ((int) $reservation->item_id !== (int) $line->item_id
             || (int) $reservation->warehouse_id !== (int) $line->warehouse_id) {
@@ -147,13 +155,13 @@ class ReservationService
             throw new \DomainException('Reservation consumption must link to an outbound document line.');
         }
 
-        $alreadyLinked = (float) ReservationConsumption::query()
+        $alreadyLinked = ReservationConsumption::query()
             ->where('document_line_id', $line->getKey())
             ->sum('qty');
         // Reservations are in base units; the line may be in another UOM.
         $lineQty = Item::query()->findOrFail($line->item_id)
-            ->toBaseQty((float) $line->qty + (float) $line->qty_bonus, (int) $line->uom_id);
-        if ($alreadyLinked + $qty > $lineQty + 0.0000001) {
+            ->toBaseQty(Decimal::add($line->qty, $line->qty_bonus ?? 0), (int) $line->uom_id);
+        if (Decimal::cmp(Decimal::add($alreadyLinked, $qty), $lineQty) > 0) {
             throw new \DomainException('Reservation consumption exceeds the linked document line quantity.');
         }
     }

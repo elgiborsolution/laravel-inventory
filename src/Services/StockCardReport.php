@@ -4,8 +4,9 @@ namespace ESolution\Inventory\Services;
 
 use ESolution\Inventory\Models\CostAdjustment;
 use ESolution\Inventory\Models\StockLedger;
+use ESolution\Inventory\Support\Decimal;
 
-/** Posting-order audit report; transaction dates are labels, not a recosting order. */
+/** Posting-order audit report; transaction dates are labels, not a recosting order. Amounts are 6-decimal strings. */
 final class StockCardReport
 {
     /** @return list<array<string, mixed>> */
@@ -15,10 +16,11 @@ final class StockCardReport
             ->where('item_id', $itemId)->where('warehouse_id', $warehouseId)
             ->when($storageLocationId !== null, fn($q) => $q->where('storage_location_id', $storageLocationId))
             ->orderBy('id')->get();
-        $quantity = 0.0;
-        $value = 0.0;
-        $sales = 0.0;
-        $salesQuantity = 0.0;
+        $zero = Decimal::of(0);
+        $quantity = $zero;
+        $value = $zero;
+        $sales = $zero;
+        $salesQuantity = $zero;
         $completeSalesPricing = true;
         $rows = [];
         // One line may consume multiple layers. Aggregate without duplicating sale revenue.
@@ -27,27 +29,29 @@ final class StockCardReport
             $line = $entry->documentLine;
             $document = $line->document;
             $direction = $entry->direction;
-            $qty = (float) $group->sum('qty');
-            $amount = (float) $group->sum('amount');
-            $bonus = (float) $group->sum('qty_bonus');
-            $sign = $direction === 'in' ? 1 : -1;
-            $quantity = round($quantity + $sign * $qty, 6);
-            $settlement = $direction === 'in' ? (float) CostAdjustment::query()
-                ->whereIn('receipt_layer_id', $group->pluck('cost_layer_id'))->sum('amount_delta') : 0.0;
-            $value = round($value + $sign * $amount - $settlement, 6);
+            $qty = Decimal::sum($group->pluck('qty'));
+            $amount = Decimal::sum($group->pluck('amount'));
+            $bonus = Decimal::sum($group->pluck('qty_bonus'));
+            $signedQty = $direction === 'in' ? $qty : Decimal::sub(0, $qty);
+            $quantity = Decimal::add($quantity, $signedQty);
+            $settlement = $direction === 'in' ? Decimal::of(CostAdjustment::query()
+                ->whereIn('receipt_layer_id', $group->pluck('cost_layer_id'))->sum('amount_delta')) : $zero;
+            $value = Decimal::sub(Decimal::add($value, $direction === 'in' ? $amount : Decimal::sub(0, $amount)), $settlement);
             $pricing = $line->meta['_inventory_pricing'] ?? null;
             $isSale = $direction === 'out' && in_array($document->document_type, ['sale', 'sales_delivery'], true);
             $isPurchase = in_array($document->document_type, ['purchase', 'purchase_receipt'], true);
-            $price = $pricing['price'] ?? ($isPurchase ? (float) $line->unit_cost : null);
-            $discount = $pricing['discount'] ?? 0.0;
-            $net = $pricing['net'] ?? $price;
-            $total = $net === null ? null : round(($qty - $bonus) * $net, 6);
-            $profit = $isSale ? ($total === null ? null : round($total - $amount, 6)) : 0.0;
+            $price = $pricing['price'] ?? ($isPurchase ? $line->unit_cost : null);
+            $price = $price === null ? null : Decimal::of($price);
+            $discount = Decimal::of($pricing['discount'] ?? 0);
+            $net = isset($pricing['net']) ? Decimal::of($pricing['net']) : $price;
+            $total = $net === null ? null : Decimal::mul(Decimal::sub($qty, $bonus), $net);
+            $profit = $isSale ? ($total === null ? null : Decimal::sub($total, $amount)) : $zero;
             if ($isSale) {
                 $completeSalesPricing = $completeSalesPricing && $total !== null;
-                $sales += $total ?? 0.0;
-                $salesQuantity += $qty;
+                $sales = Decimal::add($sales, $total ?? 0);
+                $salesQuantity = Decimal::add($salesQuantity, $qty);
             }
+            $balanceAverage = Decimal::cmp($quantity, 0) > 0 ? Decimal::div($value, $quantity) : $zero;
             $rows[] = [
                 'document_id' => $document->id,
                 'document_line_id' => $line->id,
@@ -56,23 +60,23 @@ final class StockCardReport
                 'description' => $document->document_type,
                 'direction' => $direction,
                 'qty' => $qty,
-                'signed_qty' => $sign * $qty,
+                'signed_qty' => $signedQty,
                 'sales_price' => $price,
                 'discount_amount' => $discount,
                 'nett_price' => $net,
                 'total_trx' => $total,
-                'in_amount' => $direction === 'in' ? $amount : 0.0,
-                'out_amount' => $direction === 'out' ? $amount : 0.0,
-                'cogs' => $direction === 'out' ? $amount : 0.0,
-                'profit_unit' => $profit === null ? null : ($qty > 0 ? $profit / $qty : 0.0),
+                'in_amount' => $direction === 'in' ? $amount : $zero,
+                'out_amount' => $direction === 'out' ? $amount : $zero,
+                'cogs' => $direction === 'out' ? $amount : $zero,
+                'profit_unit' => $profit === null ? null : (Decimal::cmp($qty, 0) > 0 ? Decimal::div($profit, $qty) : $zero),
                 'profit_amount' => $profit,
                 'balance_qty' => $quantity,
                 'balance_amount' => $value,
                 // Display convention from the business specification, distinct from balance cost.
-                'average_cost' => $isSale ? 0.0 : ($quantity > 0 ? $value / $quantity : 0.0),
-                'balance_average_cost' => $quantity > 0 ? $value / $quantity : 0.0,
+                'average_cost' => $isSale ? $zero : $balanceAverage,
+                'balance_average_cost' => $balanceAverage,
                 'running_total_sales' => $completeSalesPricing ? $sales : null,
-                'running_avg_sales' => $completeSalesPricing ? ($salesQuantity > 0 ? $sales / $salesQuantity : 0.0) : null,
+                'running_avg_sales' => $completeSalesPricing ? (Decimal::cmp($salesQuantity, 0) > 0 ? Decimal::div($sales, $salesQuantity) : $zero) : null,
                 'cost_adjustment_amount' => $settlement,
             ];
         }

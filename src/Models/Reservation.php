@@ -2,9 +2,16 @@
 
 namespace ESolution\Inventory\Models;
 
+use ESolution\Inventory\Support\Decimal;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * Decimal columns: strings on MySQL/PostgreSQL, floats on SQLite; the package writes 6-decimal strings.
+ *
+ * @property string|float $consumed_qty
+ * @property string|float $released_qty
+ */
 class Reservation extends Model
 {
     protected $table = 'inv_reservations';
@@ -15,8 +22,9 @@ class Reservation extends Model
         return $this->hasMany(ReservationConsumption::class);
     }
 
-    public function getRemainingQtyAttribute(): float
+    /** 6-decimal string (float before 3.2). */
+    public function getRemainingQtyAttribute(): string
     {
-        return (float) $this->reserved_qty - (float) $this->consumed_qty - (float) $this->released_qty;
+        return Decimal::sub(Decimal::sub($this->reserved_qty ?? 0, $this->consumed_qty ?? 0), $this->released_qty ?? 0);
     }
 }

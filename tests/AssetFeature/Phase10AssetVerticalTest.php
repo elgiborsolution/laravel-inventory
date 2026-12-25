@@ -131,14 +131,14 @@ test('AC10-04 on-hand stays unchanged throughout the Asset loan', function (): v
     $service->checkin($checkout->id);
     $after = $inventory->availability(3, 1);
 
-    expect($before->onHandQty)->toBe(1.0)
-        ->and($before->availableQty)->toBe(1.0)
-        ->and($during->onHandQty)->toBe(1.0)
-        ->and($during->reservedQty)->toBe(1.0)
-        ->and($during->availableQty)->toBe(0.0)
-        ->and($after->onHandQty)->toBe(1.0)
-        ->and($after->reservedQty)->toBe(0.0)
-        ->and($after->availableQty)->toBe(1.0)
+    expect($before->onHandQty)->toBe('1.000000')
+        ->and($before->availableQty)->toBe('1.000000')
+        ->and($during->onHandQty)->toBe('1.000000')
+        ->and($during->reservedQty)->toBe('1.000000')
+        ->and($during->availableQty)->toBe('0.000000')
+        ->and($after->onHandQty)->toBe('1.000000')
+        ->and($after->reservedQty)->toBe('0.000000')
+        ->and($after->availableQty)->toBe('1.000000')
         ->and(Serial::query()->findOrFail(1)->status)->toBe('in_stock');
 });
 

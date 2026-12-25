@@ -19,6 +19,7 @@ use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\StockLedger;
+use ESolution\Inventory\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 
 /** Atomic, exact-cost operations for standard, untracked FIFO warehouse stock. */
@@ -69,38 +70,42 @@ final class TransferReversalService
                 'trx_date' => $data->trxDate, 'status' => DocumentStatus::DRAFT,
             ]);
             foreach ($data->lines as $index => $input) {
-                if (! is_finite($input->qty) || $input->qty <= 0 || round($input->qty, 6) !== $input->qty
-                    || $input->qtyBonus !== 0.0 || $input->meta !== [] || $input->unitCost !== null
-                    || $input->warehouseId === $data->targetWarehouseId || $input->transactionPrice !== null || $input->discountPerUnit !== 0.0) {
+                $qty = $this->sixDecimals($input->qty);
+                $bonus = $this->sixDecimals($input->qtyBonus);
+                $discount = $this->sixDecimals($input->discountPerUnit);
+                if ($qty === null || Decimal::cmp($qty, 0) <= 0
+                    || $bonus === null || Decimal::cmp($bonus, 0) !== 0 || $input->meta !== [] || $input->unitCost !== null
+                    || $input->warehouseId === $data->targetWarehouseId || $input->transactionPrice !== null
+                    || $discount === null || Decimal::cmp($discount, 0) !== 0) {
                     throw new \DomainException('Transfer requires positive six-decimal quantities, distinct warehouses, and no cost/bonus/metadata override.');
                 }
                 $out = $this->line($document, $input, $index * 2 + 1);
-                $in = $this->line($document, new LineData($input->itemId, $input->uomId, $data->targetWarehouseId, $input->qty), $index * 2 + 2);
-                $this->assertAvailable($out, $input->qty);
-                $remaining = $input->qty;
+                $in = $this->line($document, new LineData($input->itemId, $input->uomId, $data->targetWarehouseId, $qty), $index * 2 + 2);
+                $this->assertAvailable($out, $qty);
+                $remaining = $qty;
                 $layers = CostLayer::query()->where('item_id', $input->itemId)
                     ->where('scope_type', 'warehouse')->where('scope_id', $input->warehouseId)
                     ->where('remaining_qty', '>', 0)->orderBy('received_at')->orderBy('id')->lockForUpdate()->get();
                 foreach ($layers as $layer) {
-                    if ($remaining <= 0.0000001) {
+                    if (Decimal::cmp($remaining, 0) <= 0) {
                         break;
                     }
                     if ($layer->batch_id !== null || $layer->is_negative) {
                         throw new \DomainException('Transfer requires untracked positive cost layers.');
                     }
-                    $qty = min($remaining, (float) $layer->remaining_qty);
-                    $layer->remaining_qty = round((float) $layer->remaining_qty - $qty, 6);
+                    $qty = Decimal::min($remaining, $layer->remaining_qty);
+                    $layer->remaining_qty = Decimal::sub($layer->remaining_qty, $qty);
                     $layer->save();
                     $target = CostLayer::create([
                         'item_id' => $input->itemId, 'scope_type' => 'warehouse', 'scope_id' => $data->targetWarehouseId,
                         'received_qty' => $qty, 'remaining_qty' => $qty, 'unit_cost' => $layer->unit_cost,
                         'received_at' => $data->trxDate, 'source_document_id' => $document->id,
                     ]);
-                    $this->entry($out, 'out', $qty, (float) $layer->unit_cost, (int) $layer->id, method: 'fifo');
-                    $this->entry($in, 'in', $qty, (float) $layer->unit_cost, (int) $target->id, method: 'fifo');
-                    $remaining = round($remaining - $qty, 6);
+                    $this->entry($out, 'out', $qty, $layer->unit_cost, (int) $layer->id, method: 'fifo');
+                    $this->entry($in, 'in', $qty, $layer->unit_cost, (int) $target->id, method: 'fifo');
+                    $remaining = Decimal::sub($remaining, $qty);
                 }
-                if ($remaining > 0.0000001) {
+                if (Decimal::cmp($remaining, 0) > 0) {
                     throw new \DomainException('Insufficient cost layers for transfer.');
                 }
             }
@@ -159,9 +164,9 @@ final class TransferReversalService
             // Validate every original layer before writing any inverse movement.
             foreach ($entries->groupBy('cost_layer_id') as $layerId => $effects) {
                 $layer = CostLayer::query()->lockForUpdate()->findOrFail($layerId);
-                $delta = $effects->sum(fn(StockLedger $entry): float => ($entry->direction === 'in' ? -1 : 1) * (float) $entry->qty);
-                $result = round((float) $layer->remaining_qty + $delta, 6);
-                if ($layer->is_negative || $result < 0 || $result > (float) $layer->received_qty
+                $delta = Decimal::sum($effects->map(fn(StockLedger $entry): string => $entry->direction === 'in' ? Decimal::sub(0, $entry->qty) : Decimal::of($entry->qty)));
+                $result = Decimal::add($layer->remaining_qty, $delta);
+                if ($layer->is_negative || Decimal::cmp($result, 0) < 0 || Decimal::cmp($result, $layer->received_qty) > 0
                     || CostAdjustment::query()->where('negative_layer_id', $layerId)->orWhere('receipt_layer_id', $layerId)->exists()) {
                     throw new \DomainException('Original stock has been consumed or adjusted; reverse dependent movements first.');
                 }
@@ -185,9 +190,9 @@ final class TransferReversalService
                     (int) $oldLine->item_id,
                     (int) $oldLine->uom_id,
                     (int) $oldLine->warehouse_id,
-                    (float) $oldLine->qty,
+                    $oldLine->qty,
                     $oldLine->storage_location_id,
-                    (float) $oldLine->qty_bonus,
+                    $oldLine->qty_bonus ?? 0,
                     batchId: $oldLine->batch_id,
                     serialId: $oldLine->serial_id,
                 ), (int) $oldLine->line_no, reversal: true);
@@ -195,16 +200,16 @@ final class TransferReversalService
                     $line->forceFill(['meta' => $meta])->save();
                 }
                 $effects = $entries->where('document_line_id', $oldLine->id);
-                $this->assertAvailable($line, (float) $effects->where('direction', 'in')->sum('qty'));
+                $this->assertAvailable($line, Decimal::sum($effects->where('direction', 'in')->pluck('qty')));
                 foreach ($effects as $entry) {
                     $this->entry(
                         $line,
                         $entry->direction === 'in' ? 'out' : 'in',
-                        (float) $entry->qty,
-                        (float) $entry->unit_cost,
+                        $entry->qty,
+                        $entry->unit_cost,
                         (int) $entry->cost_layer_id,
-                        (float) $entry->qty_bonus,
-                        (float) $entry->amount,
+                        $entry->qty_bonus ?? 0,
+                        $entry->amount,
                         $entry->costing_method,
                     );
                 }
@@ -310,7 +315,7 @@ final class TransferReversalService
         $line = new DocumentLine([
             'document_id' => $document->id, 'line_no' => $number, 'item_id' => $data->itemId,
             'uom_id' => $data->uomId, 'warehouse_id' => $data->warehouseId,
-            'qty' => $data->qty, 'qty_bonus' => $data->qtyBonus, 'storage_location_id' => $data->storageLocationId,
+            'qty' => Decimal::of($data->qty), 'qty_bonus' => Decimal::of($data->qtyBonus), 'storage_location_id' => $data->storageLocationId,
             'batch_id' => $data->batchId, 'serial_id' => $data->serialId,
         ]);
         if ($this->policies->resolve($line) !== null) {
@@ -321,15 +326,29 @@ final class TransferReversalService
         return $line;
     }
 
-    private function assertAvailable(DocumentLine $line, float $qty): void
+    /** A six-decimal string, or null when the input is not a number or has more than six decimals. */
+    private function sixDecimals(int|float|string $value): ?string
     {
-        if ($qty > 0 && $this->availability->forItem((int) $line->item_id, (int) $line->warehouse_id)->availableQty() + 0.0000001 < $qty) {
+        try {
+            $decimal = Decimal::of($value);
+        } catch (\DomainException) {
+            return null;
+        }
+
+        return Decimal::cmp($decimal, $value) === 0 ? $decimal : null;
+    }
+
+    private function assertAvailable(DocumentLine $line, string $qty): void
+    {
+        if (Decimal::cmp($qty, 0) > 0
+            && Decimal::cmp($this->availability->forItem((int) $line->item_id, (int) $line->warehouse_id)->availableQty(), $qty) < 0) {
             throw new \DomainException('Insufficient available stock for transfer or reversal.');
         }
     }
 
-    private function entry(DocumentLine $line, string $direction, float $qty, float $cost, int $layerId, float $bonus = 0, ?float $amount = null, ?string $method = null): void
+    private function entry(DocumentLine $line, string $direction, int|float|string $qty, int|float|string $cost, int $layerId, int|float|string $bonus = 0, int|float|string|null $amount = null, ?string $method = null): void
     {
+        $qty = Decimal::of($qty);
         // Per slice: earlier slices are already in the ledger, so this equals checking the line total.
         app(StockLockService::class)->assertMovementAllowed(
             $line,
@@ -339,8 +358,8 @@ final class TransferReversalService
         );
         app(\ESolution\Inventory\Contracts\LedgerRepository::class)->append([
             'document_line_id' => $line->id, 'item_id' => $line->item_id, 'warehouse_id' => $line->warehouse_id,
-            'storage_location_id' => $line->storage_location_id, 'direction' => $direction, 'qty' => $qty, 'qty_bonus' => $bonus, 'unit_cost' => $cost,
-            'amount' => $amount ?? round($qty * $cost, 6), 'cost_layer_id' => $layerId, 'costing_method' => $method,
+            'storage_location_id' => $line->storage_location_id, 'direction' => $direction, 'qty' => $qty, 'qty_bonus' => Decimal::of($bonus), 'unit_cost' => Decimal::of($cost),
+            'amount' => $amount === null ? Decimal::mul($qty, $cost) : Decimal::of($amount), 'cost_layer_id' => $layerId, 'costing_method' => $method,
         ]);
     }
 

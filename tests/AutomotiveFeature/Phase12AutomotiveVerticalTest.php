@@ -45,7 +45,7 @@ test('AC12-02 issue posts ordinary Core costs and retry does not consume twice',
     $issue = autoIssue();
     expect(autoIssue()->id)->toBe($issue->id)
         ->and($issue->status->value)->toBe('posted')
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(0.0)
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('0.000000')
         ->and((float) StockLedger::where('direction', 'out')->sum('amount'))->toBe(50.0)
         ->and(StockLedger::where('direction', 'out')->count())->toBe(1);
 });

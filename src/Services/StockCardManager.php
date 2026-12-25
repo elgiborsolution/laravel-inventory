@@ -6,6 +6,7 @@ use ESolution\Inventory\Models\CostAdjustment;
 use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\StockCard;
 use ESolution\Inventory\Models\StockLedger;
+use ESolution\Inventory\Support\Decimal;
 
 final class StockCardManager
 {
@@ -24,11 +25,11 @@ final class StockCardManager
                 fn($query) => $query->where('warehouse_id', $id),
                 fn($query) => $query->where('storage_location_id', $id),
             ));
-        $value -= (float) CostAdjustment::query()
+        $value = Decimal::sub($value, CostAdjustment::query()
             ->where('item_id', $line->item_id)
             ->where('scope_type', $type)
             ->where('scope_id', $id)
-            ->sum('amount_delta');
+            ->sum('amount_delta'));
 
         return StockCard::updateOrCreate([
             'item_id' => $line->item_id,
@@ -38,7 +39,7 @@ final class StockCardManager
         ], [
             'running_qty' => $quantity,
             'running_value' => $value,
-            'avg_cost' => $quantity > 0 ? $value / $quantity : 0,
+            'avg_cost' => Decimal::cmp($quantity, 0) > 0 ? Decimal::div($value, $quantity) : Decimal::of(0),
         ]);
     }
 }

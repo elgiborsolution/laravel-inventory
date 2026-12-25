@@ -3,6 +3,25 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.2.0] - 2026-12-25
+
+### Changed
+- Quantity and money math uses bcmath on 6-decimal strings (half-up rounding, 12-decimal
+  intermediate division) instead of float, via the new `ESolution\Inventory\Support\Decimal`.
+  Availability, valuation, movements, Stock Card rows, `CostingResult`, `AccountingPostingData::$totalCost`
+  and `Item::toBaseQty()`/`baseUnitsPer()` return strings instead of floats; inputs accept
+  `int|float|string`. See README "Upgrading → 3.2".
+- Amounts handed to laravel-accounting are decimal strings.
+
+### Fixed
+- Values above ~1e8 with decimals lost digits when persisted (PHP casts floats to 14 significant digits),
+  e.g. `3 × 123456789.123457` was stored as `370370367.37038`.
+- Availability comparisons misfired on float residue: after receiving 0.3 and issuing 0.1 twice,
+  reserving the remaining 0.1 was refused (`0.09999999999999998 < 0.1`).
+- An issue that empties a FIFO pool takes the remaining value, so a pool at quantity 0 is worth exactly 0
+  (blended bonus receipts could leave `-0.000001`); bonus quantity split across layers no longer drifts.
+- Reversals re-post the original ledger amounts exactly.
+
 ## [3.1.1] - 2026-12-25
 
 ### Fixed

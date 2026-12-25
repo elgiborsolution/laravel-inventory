@@ -83,7 +83,7 @@ test('FR-07 issuing a kit explodes into FIFO component movements and the kit cos
         ->and((float) StockLedger::query()->where('document_line_id', $lines[1]->id)->sum('amount'))->toBe(22.0)
         ->and((float) StockLedger::query()->where('document_line_id', $lines[2]->id)->sum('amount'))->toBe(14.0)
         ->and($lines[0]->meta['_kit_cost'])->toBe('36.000000')
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(8.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('8.000000');
 });
 
 test('FR-07 issuing a kit uses each component costing method (Moving Average)', function (): void {
@@ -122,8 +122,8 @@ test('FR-07 reversing a kit issue reverses its component movements', function ()
 
     $manager = app(InventoryManager::class);
     expect($issue->refresh()->status)->toBe(DocumentStatus::REVERSED)
-        ->and($manager->availability(1, 1)->onHandQty)->toBe(10.0)
-        ->and($manager->availability(3, 1)->onHandQty)->toBe(5.0)
+        ->and($manager->availability(1, 1)->onHandQty)->toBe('10.000000')
+        ->and($manager->availability(3, 1)->onHandQty)->toBe('5.000000')
         ->and($manager->kitAvailability(10, 1))->toBe(5)
         ->and(DocumentLine::query()->where('document_id', $reversal->id)->where('item_id', 10)->exists())->toBeTrue()
         ->and(StockLedger::query()->where('item_id', 10)->exists())->toBeFalse()
@@ -159,8 +159,8 @@ test('FR-07 receiving a kit is rejected unless explosion on receipt is enabled',
     $document = $receipt('GR-KIT-ON');
 
     // 2 kits x 30 = 60, split equally per component line (not per unit): item 1 gets 30 over 4 units, item 3 gets 30 over 2.
-    expect(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(4.0)
-        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe(2.0)
+    expect(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('4.000000')
+        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe('2.000000')
         ->and((float) StockLedger::query()->where('item_id', 1)->sum('amount'))->toBe(30.0)
         ->and((float) StockLedger::query()->where('item_id', 3)->sum('amount'))->toBe(30.0)
         ->and((float) StockLedger::query()->sum('amount'))->toBe(60.0)
@@ -191,7 +191,7 @@ test('FR-07 reserving a kit reserves its components and a fulfilment consumes th
 
     expect(Reservation::query()->findOrFail($first->id)->status)->toBe('consumed')
         ->and(Reservation::query()->findOrFail($second->id)->status)->toBe('consumed')
-        ->and($manager->availability(1, 1)->availableQty())->toBe(6.0);
+        ->and($manager->availability(1, 1)->availableQty())->toBe('6.000000');
 });
 
 test('FR-07 kit receipt cost follows cost_share weights with the rounding remainder on the last component', function (): void {

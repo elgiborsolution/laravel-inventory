@@ -5,6 +5,7 @@ namespace ESolution\Inventory\Repositories;
 use ESolution\Inventory\Contracts\LedgerRepository;
 use ESolution\Inventory\Models\CostAdjustment;
 use ESolution\Inventory\Models\StockLedger;
+use ESolution\Inventory\Support\Decimal;
 use Illuminate\Database\Eloquent\Builder;
 
 final class EloquentLedgerRepository implements LedgerRepository
@@ -30,10 +31,10 @@ final class EloquentLedgerRepository implements LedgerRepository
                 'document_type' => (string) $entry->documentLine->document->document_type,
                 'trx_date' => $entry->documentLine->document->trx_date->toDateString(),
                 'direction' => (string) $entry->direction,
-                'qty' => (float) $entry->qty,
-                'qty_bonus' => (float) $entry->qty_bonus,
-                'unit_cost' => (float) $entry->unit_cost,
-                'amount' => (float) $entry->amount,
+                'qty' => Decimal::of($entry->qty),
+                'qty_bonus' => Decimal::of($entry->qty_bonus ?? 0),
+                'unit_cost' => Decimal::of($entry->unit_cost),
+                'amount' => Decimal::of($entry->amount),
             ])->values()->all();
     }
 
@@ -44,9 +45,9 @@ final class EloquentLedgerRepository implements LedgerRepository
         $rows = [];
         foreach ($itemIds as $id) {
             [$qty, $value] = StockLedger::signedTotals($this->scoped($scopeType, $scopeId)->where('item_id', $id));
-            $value -= (float) CostAdjustment::query()->where('item_id', $id)
-                ->where('scope_type', $scopeType)->where('scope_id', $scopeId)->sum('amount_delta');
-            $rows[] = ['item_id' => (int) $id, 'qty' => $qty, 'value' => round($value, 6)];
+            $value = Decimal::sub($value, CostAdjustment::query()->where('item_id', $id)
+                ->where('scope_type', $scopeType)->where('scope_id', $scopeId)->sum('amount_delta'));
+            $rows[] = ['item_id' => (int) $id, 'qty' => $qty, 'value' => $value];
         }
 
         return $rows;

@@ -48,7 +48,7 @@ test('a rack costing override cannot mix methods inside a warehouse cost pool', 
     expect(fn() => poolPost('goods_issue', 1, null, 'MIX-GI-RACK', 10))->toThrow(DomainException::class, 'inventory.costing.scope = rack');
     poolPost('goods_issue', 1, null, 'MIX-GI-WH');
     expect(fn() => poolPost('goods_issue', 1, null, 'MIX-GI-RACK-2', 10))->toThrow(DomainException::class);
-    expect(app(InventoryManager::class)->valuation('warehouse', 1, 1)[0])->toBe(['item_id' => 1, 'qty' => 1.0, 'value' => 100.0]);
+    expect(app(InventoryManager::class)->valuation('warehouse', 1, 1)[0])->toBe(['item_id' => 1, 'qty' => '1.000000', 'value' => '100.000000']);
 
     assertEmptyPoolsHaveNoValue();
     $this->artisan('inventory:validate-config')->expectsOutputToContain('inventory.costing.scope = rack')->assertFailed();
@@ -77,7 +77,7 @@ test('an average-costed receipt cannot be reversed after a later movement re-ave
     expect(fn() => app(InventoryManager::class)->reverse(new ReversalRequest((int) $second, 'Duplicate receipt')))
         ->toThrow(DomainException::class, 'has moved since');
 
-    expect(app(InventoryManager::class)->valuation('warehouse', 1, 1)[0])->toBe(['item_id' => 1, 'qty' => 1.0, 'value' => 50.5]);
+    expect(app(InventoryManager::class)->valuation('warehouse', 1, 1)[0])->toBe(['item_id' => 1, 'qty' => '1.000000', 'value' => '50.500000']);
     poolPost('goods_issue', 1, null, 'AVG-GI-2');
     assertEmptyPoolsHaveNoValue();
 })->with(['moving_average', 'weighted_average']);

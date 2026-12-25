@@ -265,8 +265,8 @@ test('caller-selected sales service code must be allowed by project mapping', fu
     ));
 
     expect($gateway->posts[0]['payload']['items'])->toContain(
-        ['mapping_key' => 'sales_credit_cogs_d', 'amount' => 10.0],
-        ['mapping_key' => 'sales_credit_inventory_k', 'amount' => 10.0],
+        ['mapping_key' => 'sales_credit_cogs_d', 'amount' => '10.000000'],
+        ['mapping_key' => 'sales_credit_inventory_k', 'amount' => '10.000000'],
     );
 
     expect(fn() => app(ServiceCodeResolver::class)->resolve('goods_issue', 'UNAPPROVED_CODE'))

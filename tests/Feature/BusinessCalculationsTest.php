@@ -40,7 +40,7 @@ it('matches the business example through posting and reports transaction profit'
     $rows = app(InventoryManager::class)->stockCard(1, 1);
     expect($retry->id)->toBe($sale->id)->and($rows)->toHaveCount(3)
         ->and($rows[0]['discount_amount'])->toEqual(2000)
-        ->and($rows[1]['balance_amount'])->toBe(900000.0)
+        ->and($rows[1]['balance_amount'])->toBe('900000.000000')
         ->and($rows[2])->toMatchArray([
             'balance_qty' => 15.0, 'balance_amount' => 675000.0,
             'cogs' => 225000.0, 'total_trx' => 300000.0, 'profit_amount' => 75000.0,
@@ -57,11 +57,11 @@ it('recalculates average after an intervening issue and clears value on depletio
     businessPost('purchase', 'P3', 5, 55000);
     businessPost('sale', 'S2', 10, price: 60000);
     $rows = app(InventoryManager::class)->stockCard(1, 1);
-    expect($rows[2]['cogs'])->toBe(675000.0)
-        ->and($rows[3]['balance_average_cost'])->toBe(50000.0)
-        ->and($rows[4]['cogs'])->toBe(500000.0)
-        ->and($rows[4]['balance_qty'])->toBe(0.0)
-        ->and($rows[4]['balance_amount'])->toBe(0.0);
+    expect($rows[2]['cogs'])->toBe('675000.000000')
+        ->and($rows[3]['balance_average_cost'])->toBe('50000.000000')
+        ->and($rows[4]['cogs'])->toBe('500000.000000')
+        ->and($rows[4]['balance_qty'])->toBe('0.000000')
+        ->and($rows[4]['balance_amount'])->toBe('0.000000');
 });
 
 it('keeps FIFO as the default and respects item method overrides', function (): void {
@@ -70,7 +70,7 @@ it('keeps FIFO as the default and respects item method overrides', function (): 
     businessPost('purchase', 'P1', 10, 40000);
     businessPost('purchase', 'P2', 10, 50000);
     businessPost('sale', 'S1', 5);
-    expect(app(InventoryManager::class)->stockCard(1, 1)[2]['cogs'])->toBe(225000.0);
+    expect(app(InventoryManager::class)->stockCard(1, 1)[2]['cogs'])->toBe('225000.000000');
 });
 
 it('values supplier returns at book cost without recognizing sales profit', function (): void {
@@ -92,10 +92,10 @@ it('posts count loss gain zero variance and zero physical stock idempotently', f
     expect(StockLedger::whereIn('document_line_id', $unchanged->lines()->select('id'))->count())->toBe(0);
     businessPost('stock_count', 'C4', 0);
     $rows = app(InventoryManager::class)->stockCard(1, 1);
-    expect($rows)->toHaveCount(5)->and($rows[2]['balance_amount'])->toBe(675000.0)
-        ->and($rows[3]['balance_amount'])->toBe(765000.0)
-        ->and($rows[4]['balance_amount'])->toBe(0.0)
-        ->and($rows[4]['balance_qty'])->toBe(0.0);
+    expect($rows)->toHaveCount(5)->and($rows[2]['balance_amount'])->toBe('675000.000000')
+        ->and($rows[3]['balance_amount'])->toBe('765000.000000')
+        ->and($rows[4]['balance_amount'])->toBe('0.000000')
+        ->and($rows[4]['balance_qty'])->toBe('0.000000');
 });
 
 it('rejects unsupported count inputs without partial writes', function (): void {
@@ -117,7 +117,7 @@ it('does not invent profit for legacy sales without pricing', function (): void 
     businessPost('sale', 'S1', 2);
     businessPost('sale', 'S2', 2, price: 60000);
     $rows = app(InventoryManager::class)->stockCard(1, 1);
-    expect($rows[1]['profit_amount'])->toBeNull()->and($rows[2]['profit_amount'])->toBe(40000.0)
+    expect($rows[1]['profit_amount'])->toBeNull()->and($rows[2]['profit_amount'])->toBe('40000.000000')
         ->and($rows[2]['running_total_sales'])->toBeNull();
 });
 
@@ -132,9 +132,9 @@ it('maps supplier refund and gain using verified caller-owned mapping keys', fun
     businessPost('purchase', 'P2', 10, 50000);
     businessPost('supplier_return', 'R1', 5, price: 50000);
     expect($gateway->posts[2]['payload']['items'])->toBe([
-        ['mapping_key' => 'purchase_return_ap_d', 'amount' => 250000.0],
-        ['mapping_key' => 'purchase_return_inventory_k', 'amount' => 225000.0],
-        ['mapping_key' => 'purchase_return_gain_k', 'amount' => 25000.0],
+        ['mapping_key' => 'purchase_return_ap_d', 'amount' => '250000.000000'],
+        ['mapping_key' => 'purchase_return_inventory_k', 'amount' => '225000.000000'],
+        ['mapping_key' => 'purchase_return_gain_k', 'amount' => '25000.000000'],
     ]);
 });
 
@@ -151,8 +151,8 @@ it('requires explicit adjustment journal mappings and rolls back on missing role
     config(['inventory.accounting.document_mapping_keys.stock_count' => ['loss_debit' => 'stock_count_loss_d', 'inventory_credit' => 'stock_count_inventory_k']]);
     businessPost('stock_count', 'C1', 8);
     expect($gateway->posts[0]['payload']['items'])->toBe([
-        ['mapping_key' => 'stock_count_loss_d', 'amount' => 80000.0],
-        ['mapping_key' => 'stock_count_inventory_k', 'amount' => 80000.0],
+        ['mapping_key' => 'stock_count_loss_d', 'amount' => '80000.000000'],
+        ['mapping_key' => 'stock_count_inventory_k', 'amount' => '80000.000000'],
     ]);
 });
 
@@ -182,8 +182,8 @@ it('isolates moving average by rack scope', function (): void {
         $manager->post(new DocumentData('purchase', 1, '2026-10-01', [new LineData(1, 1, 1, 10, $rack, unitCost: $cost)], externalId: $key));
     }
     $manager->post(new DocumentData('sale', 1, '2026-10-01', [new LineData(1, 1, 1, 5, 10)], externalId: 'S'));
-    expect($manager->stockCard(1, 1, 10)[2]['cogs'])->toBe(225000.0)
-        ->and($manager->stockCard(1, 1, 11)[0]['balance_amount'])->toBe(1000000.0);
+    expect($manager->stockCard(1, 1, 10)[2]['cogs'])->toBe('225000.000000')
+        ->and($manager->stockCard(1, 1, 11)[0]['balance_amount'])->toBe('1000000.000000');
 });
 
 it('absorbs rounding and includes free units without duplicating revenue', function (): void {
@@ -193,7 +193,7 @@ it('absorbs rounding and includes free units without duplicating revenue', funct
     businessPost('sale', 'S2', 1, price: 1);
     businessPost('sale', 'S3', 1, price: 1);
     $rows = $manager->stockCard(1, 1);
-    expect($rows[0]['total_trx'])->toBe(1.0)->and($rows[3]['balance_amount'])->toBe(0.0)
+    expect($rows[0]['total_trx'])->toBe('1.000000')->and($rows[3]['balance_amount'])->toBe('0.000000')
         ->and(array_sum(array_column($rows, 'cogs')))->toBe(1.0);
 });
 
@@ -201,8 +201,9 @@ it('retains the legacy idempotency payload when no pricing fields are provided',
     $data = new DocumentData('purchase_receipt', 1, '2026-10-01', [new LineData(1, 1, 1, 10, unitCost: 4)], externalId: 'LEGACY');
     $document = app(InventoryManager::class)->post($data);
     $payload = get_object_vars($data);
-    $oldLine = get_object_vars($data->lines[0]);
-    unset($oldLine['transactionPrice'],$oldLine['discountPerUnit']);
+    // Before 3.2 the quantity/money properties were float-typed, so ints were hashed as floats.
+    $oldLine = ['itemId' => 1, 'uomId' => 1, 'warehouseId' => 1, 'qty' => 10.0, 'storageLocationId' => null, 'qtyBonus' => 0.0,
+        'unitCost' => 4.0, 'batchId' => null, 'serialId' => null, 'meta' => []];
     $payload['lines'] = [$oldLine];
     expect($document->idempotency_hash)->toBe(hash('sha256', json_encode($payload, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)))
         ->and(json_decode(json_encode($data->lines[0]), true))->not->toHaveKey('transactionPrice');
@@ -229,8 +230,8 @@ it('reports backdated transactions in posting order without rewriting historical
     businessPost('sale', 'S1', 5, price: 60000);
     app(InventoryManager::class)->post(new DocumentData('purchase', 1, '2026-09-01', [new LineData(1, 1, 1, 5, unitCost: 50000)], externalId: 'BACKDATE'));
     $rows = app(InventoryManager::class)->stockCard(1, 1);
-    expect($rows[1]['cogs'])->toBe(200000.0)->and($rows[2]['date'])->toBe('2026-09-01')
-        ->and($rows[2]['balance_amount'])->toBe(450000.0);
+    expect($rows[1]['cogs'])->toBe('200000.000000')->and($rows[2]['date'])->toBe('2026-09-01')
+        ->and($rows[2]['balance_amount'])->toBe('450000.000000');
 });
 
 
@@ -248,10 +249,10 @@ it('posts mixed count gains and losses in a single mapped journal', function ():
     $manager = app(InventoryManager::class);
     $manager->post(new DocumentData('stock_count', 1, '2026-10-01', [new LineData(1, 1, 1, 8),new LineData(3, 1, 1, 2, unitCost: 10000)], externalId: 'MIX'));
     expect($gateway->posts[1]['payload']['items'])->toBe([
-        ['mapping_key' => 'stock_count_inventory_d','amount' => 20000.0],
-        ['mapping_key' => 'stock_count_gain_k','amount' => 20000.0],
-        ['mapping_key' => 'stock_count_loss_d','amount' => 80000.0],
-        ['mapping_key' => 'stock_count_inventory_k','amount' => 80000.0],
+        ['mapping_key' => 'stock_count_inventory_d','amount' => '20000.000000'],
+        ['mapping_key' => 'stock_count_gain_k','amount' => '20000.000000'],
+        ['mapping_key' => 'stock_count_loss_d','amount' => '80000.000000'],
+        ['mapping_key' => 'stock_count_inventory_k','amount' => '80000.000000'],
     ]);
     $manager->post(new DocumentData('stock_count', 1, '2026-10-01', [new LineData(1, 1, 1, 8)], externalId: 'SAME'));
     expect($gateway->posts)->toHaveCount(2);
@@ -268,7 +269,7 @@ it('recognizes a supplier return loss and rejects a missing invoice price', func
     businessPost('purchase', 'P2', 10, 50000);
     expect(fn() => businessPost('purchase_return', 'NO-PRICE', 5))->toThrow(DomainException::class, 'transactionPrice');
     businessPost('purchase_return', 'R1', 5, price: 40000);
-    expect($gateway->posts[2]['payload']['items'])->toContain(['mapping_key' => 'purchase_return_loss_d','amount' => 25000.0]);
+    expect($gateway->posts[2]['payload']['items'])->toContain(['mapping_key' => 'purchase_return_loss_d','amount' => '25000.000000']);
 });
 
 it('rejects conflicting purchase cost and invalid discounts before recording stock', function (): void {

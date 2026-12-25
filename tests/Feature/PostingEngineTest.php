@@ -138,7 +138,7 @@ it('reserves, partially consumes, retries consumption, and releases without ledg
 
     expect((float) $reservation->consumed_qty)->toBe(4.0)
         ->and((float) $reservation->released_qty)->toBe(2.0)
-        ->and($reservation->remaining_qty)->toBe(4.0)
+        ->and($reservation->remaining_qty)->toBe('4.000000')
         ->and(StockLedger::query()->count())->toBe(0);
 });
 

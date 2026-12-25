@@ -116,8 +116,8 @@ test('AC7-02 and AC7-03 consumption reduces components and receipt uses actual r
         ->and($completed->output_unit_cost)->toBe(10.0)
         ->and($retry->id)->toBe($completed->id)
         ->and(Document::query()->where('source_type', ProductionOrder::class)->count())->toBe(2)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(4.0)
-        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe(3.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('4.000000')
+        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe('3.000000');
 });
 
 test('AC7-04 consumption and receipt roll back together when output posting fails', function (): void {
@@ -135,7 +135,7 @@ test('AC7-04 consumption and receipt roll back together when output posting fail
         ->and($order->receipt_document_id)->toBeNull()
         ->and(Document::query()->where('source_type', ProductionOrder::class)->count())->toBe(0)
         ->and(StockLedger::query()->count())->toBe($ledgerBefore)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(10.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('10.000000');
 });
 
 test('AC7-05 MTS MTO BTO and ATO source references remain explicit and traceable', function (): void {
@@ -175,9 +175,9 @@ test('AC7-06 completed WIP output chains into a child Production Order through C
     expect($parent->status)->toBe('completed')
         ->and($child->status)->toBe('completed')
         ->and((int) $child->parent_order_id)->toBe($parent->id)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(0.0)
-        ->and(app(InventoryManager::class)->availability(4, 1)->onHandQty)->toBe(0.0)
-        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe(2.0)
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('0.000000')
+        ->and(app(InventoryManager::class)->availability(4, 1)->onHandQty)->toBe('0.000000')
+        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe('2.000000')
         ->and($child->actual_component_cost)->toBe($parent->actual_component_cost);
 });
 

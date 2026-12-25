@@ -12,6 +12,6 @@ interface ReservationRepository
     /** @param array<string, mixed> $attributes */
     public function create(array $attributes): Reservation;
 
-    /** Remaining reserved quantity of active reservations for an item in a warehouse. */
-    public function activeRemaining(int $itemId, int $warehouseId): float;
+    /** Remaining reserved quantity of active reservations for an item in a warehouse (bundled: 6-decimal string). */
+    public function activeRemaining(int $itemId, int $warehouseId): int|float|string;
 }

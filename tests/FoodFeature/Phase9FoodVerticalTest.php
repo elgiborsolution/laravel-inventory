@@ -119,8 +119,8 @@ test('AC9-02 Recipe document types use ordinary Core inbound and outbound action
         ->and($registry->get('recipe_receipt')->direction)->toBe('in')
         ->and($consumption->status->value)->toBe('posted')
         ->and($receipt->status->value)->toBe('posted')
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(2.0)
-        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe(1.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('2.000000')
+        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe('1.000000');
 });
 
 test('AC9-03 Made-to-Order transition hook creates exactly one RecipeBatch', function (): void {
@@ -161,8 +161,8 @@ test('AC9-04 MTS RecipeBatch pairs consumption and receipt atomically and idempo
         ->and($completed->receiptDocument->document_type)->toBe('recipe_receipt')
         ->and($retry->id)->toBe($completed->id)
         ->and(Document::query()->where('source_type', RecipeBatch::class)->count())->toBe(2)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(0.0)
-        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe(2.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('0.000000')
+        ->and(app(InventoryManager::class)->availability(3, 1)->onHandQty)->toBe('2.000000');
 });
 
 test('RecipeBatch rolls back consumption when its paired receipt fails', function (): void {
@@ -179,7 +179,7 @@ test('RecipeBatch rolls back consumption when its paired receipt fails', functio
         ->and($batch->receipt_document_id)->toBeNull()
         ->and(Document::query()->where('source_type', RecipeBatch::class)->count())->toBe(0)
         ->and(StockLedger::query()->count())->toBe($ledgerBefore)
-        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe(2.0);
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('2.000000');
 });
 
 test('AC9-05 Recipe output cost uses actual consumed component cost', function (): void {
