@@ -18,7 +18,13 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
 
     public ?string $originalJournalId = null;
 
+    /** @var list<?string> results returned by successive lookups before falling back to recorded journals */
+    public array $lookupSequence = [];
+
     public bool $rejectDuplicateReversal = true;
+
+    /** @var array<string, string> journal ids by "source_type#source_id", like acc_journal_entries */
+    private array $journalsBySource = [];
 
     public function post(array $payload, mixed $tenantIdentity = null): string
     {
@@ -27,8 +33,10 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
         }
 
         $this->posts[] = ['payload' => $payload, 'tenant' => $tenantIdentity];
+        $id = 'journal-' . count($this->posts);
+        $this->journalsBySource[($payload['source_type'] ?? '') . '#' . ($payload['source_id'] ?? '')] = $id;
 
-        return 'journal-' . count($this->posts);
+        return $id;
     }
 
     public function reverse(string $journalId, string $reason, mixed $tenantIdentity = null): void
@@ -42,6 +50,10 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
 
     public function findOriginalJournalId(string $sourceType, int|string $sourceId): ?string
     {
-        return $this->originalJournalId;
+        if ($this->lookupSequence !== []) {
+            return array_shift($this->lookupSequence);
+        }
+
+        return $this->originalJournalId ?? $this->journalsBySource[$sourceType . '#' . $sourceId] ?? null;
     }
 }

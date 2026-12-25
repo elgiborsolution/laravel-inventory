@@ -10,7 +10,7 @@ a General Ledger and does not own journal tables.
 
 ## Installation
 
-Requires **Laravel 11, 12, or 13** and PHP **8.2 or later** for Core and all nine modules. The selected Laravel
+Requires **Laravel 12 or 13** and PHP **8.2 or later** for Core and all nine modules. The selected Laravel
 version and other dependencies may require a newer PHP version.
 
 Core now bundles all nine modules with runtime autoload. Install Core once;
@@ -99,6 +99,22 @@ php artisan inventory:approval:validate
 See [Approval Bridge](docs/APPROVAL_BRIDGE.md) for submit, callback, status
 ownership, rejection, cancellation, and idempotent resume behavior.
 
+approval-flow only writes the approval status to models listed in
+`approval-flow.approvable_types` (or the morph map). When approval-flow is
+installed, Inventory adds `Document` to that list automatically, keyed by
+`Document::getMorphClass()` (the type the bridge submits; the id is the document
+key as a string), as
+`['model' => Document::class, 'tenant_column' => 'organization_id']`.
+Existing host entries are kept. To manage the list yourself, set
+`inventory.approval.register_approvable_types` to `false`.
+
+Tenant ownership: approval-flow checks a document's `organization_id` against
+the tenant id from the app's approval-flow `IdentityResolver`, so **that tenant
+id must equal the Inventory `organization_id`** of the documents the user may
+submit. If your tenant model differs, register the entry yourself. You can set
+`'tenant_scoped' => false` to disable the check, but this is not recommended:
+any user allowed to submit approvals could then target any Inventory document.
+
 For Sales reservation, atomic partial fulfillment, walk-in sale, Purchasing
 receipt, and availability examples, see
 [Sales and Purchasing Integration](docs/SALES_PURCHASING_INTEGRATION.md).
@@ -186,6 +202,49 @@ additionalJournalLines: [
 ],
 ```
 
+## HTTP routes and permissions
+
+The package registers no HTTP routes; permission guards are therefore N/A. Host
+applications that expose inventory endpoints must authorize them with
+`Inventory.<Resource>.<Action>` permissions (e.g. `Inventory.Documents.Post`).
+
+## Upgrading
+
+### Unreleased (3.0)
+
+- **Laravel 11 support dropped** (every 11.x release is blocked by security
+  advisories). Requires Laravel 12 or 13, PHP ^8.2.
+- **Units of measure are converted.** Lines in a non-base UOM are posted to the
+  ledger, cost layers and Stock Card in base units (`qty × factor`, unit cost
+  `÷ factor`) using `inv_uom_conversions` (direct or inverse row). Stock lines
+  whose UOM has no conversion to the item's base UOM are now rejected. Add the
+  missing conversion rows before upgrading.
+- **Fulfilment issues respect reservations.** Document types listed in
+  `inventory.policies.reservation.protect_on` (default `goods_issue`,
+  `sales_delivery`, `sale`, `work_order_parts_issue`) may not consume stock
+  reserved for a different `source_type`/`source_id` (unless negative stock
+  is `allow`). Stock counts, adjustments and write-offs are never blocked. Issue
+  fulfilment documents with the reservation's source reference.
+- **Accounting is posted after commit.** Run the new migration (it adds
+  `accounting_journal_id`, `accounting_synced_at` and `accounting_error` to
+  `inv_documents`, and marks already-posted documents as synced). Mapping errors
+  still roll back. An external accounting failure no longer throws: the document
+  stays posted, the error is logged and stored in `accounting_error`, and
+  `Events\AccountingSyncFailed` is dispatched. Retry with
+  `php artisan inventory:accounting:sync` (`--list` shows pending documents) or
+  `Inventory::syncAccounting($documentId)`. Both are idempotent, and the method
+  must be called outside a DB transaction (a REPEATABLE READ snapshot could miss
+  a journal created by another worker).
+  Documents posted before the upgrade have no `_accounting_context.skip` flag;
+  don't manually re-sync pre-upgrade ownership-neutral (consignment) receipts.
+  Units are converted and rounded to 6 decimals; batch/serial-tracked lines must
+  use the base UOM. Inbound journals must include the credit side in
+  `additionalJournalLines`. `source_id` is sent as a string; on PostgreSQL use
+  the laravel-accounting release with a string `source_id` column.
+- Negative-stock cost layers are dated by the document `trx_date`.
+- Custom `AccountingBridge` implementations may implement
+  `Contracts\ValidatesAccountingPosting` to validate inside the transaction.
+
 ## Development checks
 
 For atomic standard FIFO warehouse transfers and exact-cost corrections, see
@@ -204,6 +263,11 @@ composer audit
 composer validate --strict
 composer release:preflight
 ```
+
+Concurrency tests run real parallel PHP workers and need an isolated database:
+`INVENTORY_TEST_DATABASE=inventory_test_x INVENTORY_TEST_DRIVER=mysql|pgsql
+INVENTORY_TEST_HOST=… INVENTORY_TEST_PASSWORD=… vendor/bin/pest tests/Feature/Phase1ConcurrencyTest.php`
+(CI runs them on MySQL 8.4 and PostgreSQL 16).
 
 The fresh baseline migrations are intended for new installations. Migration of
 legacy production data is outside the baseline package.

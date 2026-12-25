@@ -106,9 +106,24 @@ final class InventoryServiceProvider extends ServiceProvider
         }
     }
 
+    /**
+     * laravel-approval-flow only writes status to allow-listed models: register inventory documents
+     * under the type the approval bridge submits (Document::getMorphClass()).
+     */
+    public function registerApprovableTypes(): void
+    {
+        if (! (bool) config('inventory.approval.register_approvable_types', true)
+            || ! $this->app->make(ApprovalPackageInspector::class)->installed()) {
+            return;
+        }
+        config(['approval-flow.approvable_types' => (array) config('approval-flow.approvable_types', [])
+            + [(new Document())->getMorphClass() => ['model' => Document::class, 'tenant_column' => 'organization_id']]]);
+    }
+
     public function boot(): void
     {
         Document::observe(DocumentApprovalObserver::class);
+        $this->registerApprovableTypes();
 
         $this->publishes([
             __DIR__ . '/../config/inventory.php' => config_path('inventory.php'),
@@ -130,6 +145,7 @@ final class InventoryServiceProvider extends ServiceProvider
         if ($this->app->runningInConsole()) {
             $this->commands([
                 ValidateAccountingCommand::class,
+                \ESolution\Inventory\Commands\SyncAccountingCommand::class,
                 ValidateApprovalCommand::class,
                 ValidateConfigurationCommand::class,
                 ListModulesCommand::class,

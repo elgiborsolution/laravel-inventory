@@ -222,7 +222,7 @@ test('AC-19 posting proceeds when accounting is disabled', function (): void {
     expect($this->postReceipt(externalId: 'AC19-GR')->status)->toBe(DocumentStatus::POSTED);
 });
 
-test('AC-20 accounting failure rolls back stock posting', function (): void {
+test('AC-20 accounting failure after commit is recorded without losing the stock posting', function (): void {
     app()->instance(AccountingBridge::class, new class implements AccountingBridge {
         public function post(Document $document, AccountingPostingData $data): ?string
         {
@@ -232,11 +232,11 @@ test('AC-20 accounting failure rolls back stock posting', function (): void {
         public function reverse(Document $originalDocument, string $reason): void {}
     });
 
-    expect(fn() => $this->postReceipt(externalId: 'AC20-GR'))
-        ->toThrow(DomainException::class, 'Stub accounting failure');
-    expect(Document::query()->count())->toBe(0)
-        ->and(StockLedger::query()->count())->toBe(0)
-        ->and(DB::table('inv_cost_layers')->count())->toBe(0);
+    // The journal is posted after commit; failures are recorded and retried by inventory:accounting:sync.
+    expect($this->postReceipt(externalId: 'AC20-GR')->refresh()->accounting_error)->toBe('Stub accounting failure.');
+    expect(Document::query()->count())->toBe(1)
+        ->and(StockLedger::query()->count())->toBe(1)
+        ->and(DB::table('inv_cost_layers')->count())->toBe(1);
 });
 
 test('AC-21 Core document status remains separate from approval status', function (): void {

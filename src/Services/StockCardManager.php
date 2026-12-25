@@ -17,22 +17,13 @@ final class StockCardManager
             (int) $line->warehouse_id,
             $line->storage_location_id === null ? null : (int) $line->storage_location_id,
         );
-        $entries = StockLedger::query()
+        [$quantity, $value] = StockLedger::signedTotals(StockLedger::query()
             ->where('item_id', $line->item_id)
             ->when(
                 $type === 'warehouse',
                 fn($query) => $query->where('warehouse_id', $id),
                 fn($query) => $query->where('storage_location_id', $id),
-            )
-            ->get();
-        $quantity = 0.0;
-        $value = 0.0;
-        foreach ($entries as $entry) {
-            $sign = $entry->direction === 'in' ? 1 : -1;
-            $quantity += $sign * (float) $entry->qty;
-            $value += $sign * (float) $entry->amount;
-        }
-
+            ));
         $value -= (float) CostAdjustment::query()
             ->where('item_id', $line->item_id)
             ->where('scope_type', $type)

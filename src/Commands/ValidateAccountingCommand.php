@@ -3,8 +3,8 @@
 namespace ESolution\Inventory\Commands;
 
 use ESolution\Inventory\Contracts\DocumentTypeRegistry;
+use ESolution\Inventory\Support\AccountingCatalog;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 use Throwable;
 
 final class ValidateAccountingCommand extends Command
@@ -15,7 +15,7 @@ final class ValidateAccountingCommand extends Command
 
     protected $description = 'Validate Inventory Accounting Bridge prerequisites and service mappings';
 
-    public function handle(DocumentTypeRegistry $documentTypes): int
+    public function handle(DocumentTypeRegistry $documentTypes, AccountingCatalog $catalog): int
     {
         if (! (bool) config('inventory.accounting.enabled', false)) {
             $this->info('Inventory accounting is disabled; Null Accounting Bridge is active.');
@@ -41,18 +41,13 @@ final class ValidateAccountingCommand extends Command
         $codes = array_values(array_unique($codes));
 
         try {
-            $existing = DB::connection(config('inventory.accounting.connection'))
-                ->table('acc_services')
-                ->whereIn('service_code', $codes)
-                ->pluck('service_code')
-                ->all();
+            $missing = $catalog->missingServiceCodes($codes);
         } catch (Throwable $exception) {
             $this->error('Unable to validate accounting catalog: ' . $exception->getMessage());
 
             return self::FAILURE;
         }
 
-        $missing = array_values(array_diff($codes, $existing));
         if ($missing !== []) {
             $this->error('Unknown accounting service_code: ' . implode(', ', $missing));
 
@@ -66,11 +61,7 @@ final class ValidateAccountingCommand extends Command
         }
 
         if (($map['warehouse_transfer.cross_company'] ?? null) === 'STOCK_TRANSFER') {
-            $hasTransferTemplate = DB::connection(config('inventory.accounting.connection'))
-                ->table('acc_service_accounts')
-                ->where('service_code', 'STOCK_TRANSFER')
-                ->exists();
-            if (! $hasTransferTemplate) {
+            if (! $catalog->hasAccountMappings('STOCK_TRANSFER')) {
                 $this->warn('STOCK_TRANSFER has no account mapping template.');
             }
         }

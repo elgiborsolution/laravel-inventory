@@ -32,6 +32,18 @@ beforeEach(function (): void {
     $this->installInventorySchema();
 });
 
+function postBalancedReceipt(string $externalId): Document
+{
+    return app(InventoryManager::class)->post(new DocumentData(
+        type: 'purchase_receipt',
+        organizationId: 1,
+        trxDate: '2026-08-31',
+        externalId: $externalId,
+        lines: [new LineData(1, 1, 1, 10, unitCost: 5)],
+        additionalJournalLines: [['mapping_key' => 'purchase_credit_ap_k', 'amount' => 50]],
+    ));
+}
+
 test('AC2-01 disabled accounting uses Null Bridge and makes no external call', function (): void {
     config()->set('inventory.accounting.enabled', false);
     $gateway = new FakeAccountingJournalGateway();
@@ -71,7 +83,7 @@ test('AC2-02 AC2-03 AC2-04 and AC2-05 forward mapped cost caller lines and tenan
     $call = $gateway->posts[0];
     expect($call['payload']['service_code'])->toBe('PURCHASE_CREDIT')
         ->and($call['payload']['source_type'])->toBe($document->getMorphClass())
-        ->and($call['payload']['source_id'])->toBe($document->getKey())
+        ->and($call['payload']['source_id'])->toBe((string) $document->getKey())
         ->and($call['payload']['items'][0])->toMatchArray([
             'mapping_key' => 'purchase_credit_ap_k',
             'amount' => 60,
@@ -84,40 +96,103 @@ test('AC2-02 AC2-03 AC2-04 and AC2-05 forward mapped cost caller lines and tenan
         ->and($call['tenant'])->toBe('tenant-77');
 });
 
-test('AC2-06 external exception rolls back document ledger cost and Stock Card', function (): void {
+test('AC2-06 external failure after commit is recorded, keeps stock, and the sync command retries once', function (): void {
     $gateway = new FakeAccountingJournalGateway();
     $gateway->postException = new RuntimeException('Accounting period is locked.', 423);
     bindRealAccountingStub($gateway);
+    $events = [];
+    \Illuminate\Support\Facades\Event::listen(\ESolution\Inventory\Events\DocumentPosted::class, function () use (&$events): void {
+        $events[] = 'posted';
+    });
+    \Illuminate\Support\Facades\Event::listen(\ESolution\Inventory\Events\AccountingSyncFailed::class, function ($event) use (&$events): void {
+        $events[] = 'failed:' . $event->exception->getMessage();
+    });
 
-    expect(fn() => $this->postReceipt(externalId: 'AC2-06-LOCKED'))
-        ->toThrow(RuntimeException::class, 'period is locked');
-    expect(Document::query()->count())->toBe(0)
-        ->and(DB::table('inv_stock_ledgers')->count())->toBe(0)
-        ->and(DB::table('inv_cost_layers')->count())->toBe(0)
-        ->and(DB::table('inv_stock_cards')->count())->toBe(0);
+    $document = postBalancedReceipt('AC2-06-LOCKED')->refresh();
+    expect($events)->toBe(['posted', 'failed:Accounting period is locked.'])
+        ->and($document->status->value)->toBe('posted')
+        ->and($document->accounting_synced_at)->toBeNull()
+        ->and($document->accounting_error)->toBe('Accounting period is locked.')
+        ->and(DB::table('inv_stock_ledgers')->count())->toBe(1)
+        ->and($gateway->posts)->toBe([]);
+    $this->artisan('inventory:accounting:sync', ['--list' => true])->expectsOutputToContain((string) $document->id)->assertSuccessful();
+    $this->artisan('inventory:accounting:sync')->assertFailed();
+
+    $gateway->postException = null;
+    $this->artisan('inventory:accounting:sync')->expectsOutputToContain('journal-1')->assertSuccessful();
+    $document->refresh();
+    expect($document->accounting_journal_id)->toBe('journal-1')
+        ->and($document->accounting_synced_at)->not->toBeNull()
+        ->and($document->accounting_error)->toBeNull()
+        ->and(app(InventoryManager::class)->syncAccounting($document->id))->toBe('journal-1')
+        ->and($gateway->posts)->toHaveCount(1);
+    // Nothing left to sync.
+    $this->artisan('inventory:accounting:sync', ['--list' => true])->doesntExpectOutputToContain('purchase_receipt')->assertSuccessful();
 });
 
-test('external dynamic-account validation errors propagate and roll back posting', function (): void {
+test('syncAccounting refuses to run inside a transaction', function (): void {
+    bindRealAccountingStub();
+    $document = postBalancedReceipt('AC2-IN-TX');
+    DB::beginTransaction();
+    try {
+        expect(fn() => app(InventoryManager::class)->syncAccounting($document->id))->toThrow(LogicException::class, 'outside');
+    } finally {
+        DB::rollBack();
+    }
+});
+
+test('journal is posted only after the inventory transaction commits', function (): void {
+    $gateway = bindRealAccountingStub();
+    DB::beginTransaction();
+    try {
+        postBalancedReceipt('AC2-AFTER-COMMIT');
+        expect($gateway->posts)->toBe([]);
+        DB::commit();
+    } finally {
+        if (DB::transactionLevel() > 0) {
+            DB::rollBack();
+        }
+    }
+    expect($gateway->posts)->toHaveCount(1);
+});
+
+test('rolled back inventory posting never creates a journal', function (): void {
+    $gateway = bindRealAccountingStub();
+    DB::beginTransaction();
+    try {
+        postBalancedReceipt('AC2-ROLLED-BACK');
+    } finally {
+        DB::rollBack();
+    }
+    expect($gateway->posts)->toBe([])->and(Document::query()->count())->toBe(0);
+});
+
+test('journal posting is idempotent per source document', function (): void {
+    $gateway = bindRealAccountingStub();
+    $gateway->originalJournalId = 'journal-existing';
+
+    $document = postBalancedReceipt('AC2-IDEMPOTENT');
+
+    expect($gateway->posts)->toBe([])
+        ->and(app(InventoryManager::class)->syncAccounting($document->id))->toBe('journal-existing');
+});
+
+test('inbound journal without caller credit lines fails closed and rolls back', function (): void {
+    $gateway = bindRealAccountingStub();
+
+    expect(fn() => $this->postReceipt(externalId: 'AC2-UNBALANCED'))
+        ->toThrow(DomainException::class, 'credit side');
+    expect($gateway->posts)->toBe([])->and(Document::query()->count())->toBe(0);
+});
+
+test('external validation errors after commit are recorded on the document', function (string $message): void {
     $gateway = new FakeAccountingJournalGateway();
-    $gateway->postException = new DomainException('Dynamic mapping requires account_id.');
+    $gateway->postException = new DomainException($message);
     bindRealAccountingStub($gateway);
 
-    expect(fn() => $this->postReceipt(externalId: 'AC2-DYNAMIC-MISSING'))
-        ->toThrow(DomainException::class, 'requires account_id');
-    expect(Document::query()->count())->toBe(0)
-        ->and(DB::table('inv_stock_ledgers')->count())->toBe(0);
-});
-
-test('external required mapping-key errors propagate and roll back posting', function (): void {
-    $gateway = new FakeAccountingJournalGateway();
-    $gateway->postException = new DomainException('Required mapping key is missing.');
-    bindRealAccountingStub($gateway);
-
-    expect(fn() => $this->postReceipt(externalId: 'AC2-REQUIRED-MISSING'))
-        ->toThrow(DomainException::class, 'Required mapping key');
-    expect(Document::query()->count())->toBe(0)
-        ->and(DB::table('inv_stock_ledgers')->count())->toBe(0);
-});
+    $document = postBalancedReceipt('AC2-EXTERNAL-' . md5($message))->refresh();
+    expect($document->accounting_error)->toBe($message)->and($document->accounting_synced_at)->toBeNull();
+})->with(['Dynamic mapping requires account_id.', 'Required mapping key is missing.']);
 
 test('AC2-08 missing mapping fails closed before the external call', function (): void {
     $gateway = bindRealAccountingStub();
@@ -247,4 +322,30 @@ test('AC2-09 Core owns no internal journal engine or schema', function (): void 
     foreach (glob(dirname(__DIR__, 2) . '/database/migrations/*.php') ?: [] as $migration) {
         expect(file_get_contents($migration))->not->toContain('inv_journal', 'acc_');
     }
+});
+
+test('Laravel accounting gateway honours accounting.table_prefix and string source ids', function (): void {
+    config()->set('accounting.table_prefix', 'custom_');
+    \Illuminate\Support\Facades\Schema::create('custom_journal_entries', function (\Illuminate\Database\Schema\Blueprint $table): void {
+        $table->id();
+        $table->string('source_type');
+        $table->string('source_id');
+        $table->boolean('is_reversal')->default(false);
+    });
+    DB::table('custom_journal_entries')->insert(['source_type' => 'inventory_document', 'source_id' => '42']);
+
+    $gateway = app(\ESolution\Inventory\Bridges\LaravelAccountingJournalGateway::class);
+
+    expect($gateway->findOriginalJournalId('inventory_document', 42))->toBe('1')
+        ->and($gateway->findOriginalJournalId('inventory_document', '43'))->toBeNull();
+});
+
+test('journal posting re-checks for an existing journal under the document lock', function (): void {
+    $gateway = bindRealAccountingStub();
+    $document = postBalancedReceipt('AC2-RECHECK');
+    // First lookup misses (another worker is posting); the re-check under the lock finds its journal.
+    $gateway->lookupSequence = [null, 'journal-other-worker'];
+
+    expect(app(InventoryManager::class)->syncAccounting($document->id))->toBe('journal-other-worker')
+        ->and($gateway->posts)->toHaveCount(1);
 });

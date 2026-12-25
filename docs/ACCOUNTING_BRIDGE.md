@@ -31,8 +31,29 @@ lowercase service-code prefix followed by `_`; Core never calculates tax.
 
 ## Transaction and reversal
 
-The external call runs after inventory ledger costing and before Stock Card and
-commit. Any external exception propagates and rolls back the complete posting.
+Mappings (service code, role keys, caller key prefixes, and the credit side of
+inbound journals) are validated inside the inventory transaction, so a mapping
+error still rolls back the complete posting. The journal itself is posted only
+**after the inventory transaction commits** (`afterCommit`), because the journal
+may live on another connection and the inventory transaction may be retried on
+deadlock. If the external call fails after commit, the document stays posted
+without a journal: the failure is logged, stored in `inv_documents.accounting_error`
+and `Events\AccountingSyncFailed` is dispatched (nothing is thrown, so other
+after-commit callbacks still run). On success `accounting_journal_id` and
+`accounting_synced_at` are stored. Retry with `php artisan inventory:accounting:sync`
+or `Inventory::syncAccounting($documentId)` (outside a DB transaction). Posting is idempotent per
+`(source_type, source_id)`: the bridge looks up an existing journal first and
+returns it instead of posting a second one. Concurrent posters (the after-commit
+post and `syncAccounting`) are serialized by a row lock on the inventory
+document and re-check for an existing journal under that lock. `source_id` is sent as a string;
+on PostgreSQL this requires a laravel-accounting release whose
+`journal_entries.source_id` column is a string (not uuid). The journal lookup
+uses `config('accounting.table_prefix')` (default `acc_`).
+
+Inbound journals (`purchase_receipt`, `customer_return`, …) carry only the
+inventory debit; the caller must supply the credit side (e.g. payable) in
+`additionalJournalLines`, otherwise posting is rejected before any stock moves.
+
 Reversal delegates to the external `JournalService::reverse()` after a read-only
 lookup by the original Inventory Document's morph type and ID. Core stores no
 external journal foreign key and owns no external schema.
@@ -103,7 +124,7 @@ balanced tax-inclusive journals must still be verified in the host environment.
 
 ## Contoh payload dan hasil gateway
 
-Bridge dipanggil PostingEngine dalam transaksi; controller memanggil
+Bridge memvalidasi mapping di dalam transaksi dan memposting jurnal setelah commit; controller memanggil
 `Inventory::post()` dan tidak perlu membuat jurnal kedua. AccountingPostingData
 membawa totalCost:float, direction:string, additionalJournalLines:array=[],
 serviceCode:?string=null, tenantIdentity:mixed=null. Nilai biaya dihitung Core,
@@ -160,7 +181,8 @@ AccountingMappingIncompleteException bila prefix/nilai tidak valid. Jangan memak
 mapping contoh sebagai jaminan keberadaan akun eksternal.
 
 Contoh kegagalan: kode service hilang, mapping role return/gain/loss hilang, atau
-`Accounting JournalService did not return a journal id.` Exception dikembalikan ke
-posting dan transaksi lokal dibatalkan. Efek di sistem eksternal tetap memerlukan
+`Accounting JournalService did not return a journal id.` Kesalahan mapping
+membatalkan transaksi lokal; kegagalan panggilan eksternal setelah commit
+dicatat di `accounting_error` dan dapat diulang dengan `php artisan inventory:accounting:sync`. Efek di sistem eksternal tetap memerlukan
 jaminan transaksi/idempotency adaptor; retry aplikasi memakai externalId Core yang
 sama. Paket ini tidak menjanjikan distributed rollback untuk layanan remote.

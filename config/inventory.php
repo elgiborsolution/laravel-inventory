@@ -11,7 +11,8 @@ return [
         // Add "reservation" to applies_to when backorders must be rejected at reservation time.
         'negative_stock' => ['mode' => 'block', 'applies_to' => ['goods_issue']],
         'certificate' => ['enabled' => false, 'categories' => []],
-        'reservation' => ['enabled' => true],
+        // Outbound document types that may not consume stock reserved for another source.
+        'reservation' => ['enabled' => true, 'protect_on' => ['goods_issue', 'sales_delivery', 'sale', 'work_order_parts_issue']],
     ],
     'accounting' => [
         'enabled' => false,
@@ -32,6 +33,8 @@ return [
         ],
     ],
     'approval' => [
+        // Add inventory documents to approval-flow.approvable_types when approval-flow is installed.
+        'register_approvable_types' => true,
         'rejection_status_map' => [],
     ],
     'events' => ['after_commit' => true],

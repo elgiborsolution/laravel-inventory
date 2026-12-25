@@ -24,6 +24,12 @@ final class InventoryManager
         return $this->posting->post($data);
     }
 
+    /** Re-send a posted document's journal (idempotent), e.g. after the post-commit accounting call failed. */
+    public function syncAccounting(int $documentId): ?string
+    {
+        return $this->posting->syncAccounting($documentId);
+    }
+
     public function transfer(TransferData $data): Document
     {
         return $this->movements->transfer($data);

@@ -16,6 +16,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [2026_08_31_000005_create_inv_ledger_tables.php](../database/migrations/2026_08_31_000005_create_inv_ledger_tables.php): inv_cost_layers, inv_stock_ledgers, inv_stock_cards, inv_cost_adjustments
 - [2026_08_31_000006_create_inv_control_tables.php](../database/migrations/2026_08_31_000006_create_inv_control_tables.php): inv_reservations, inv_reservation_consumptions, inv_stock_locks, inv_policy_overrides
 - [2026_09_30_000007_add_unique_inventory_reversal.php](../database/migrations/2026_09_30_000007_add_unique_inventory_reversal.php): inv_documents
+- [2026_12_25_000008_add_accounting_sync_to_inv_documents.php](../database/migrations/2026_12_25_000008_add_accounting_sync_to_inv_documents.php): inv_documents
 
 ### Services and contracts
 
@@ -29,6 +30,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `all(): array`
 - [ESolution\Inventory\Services\InventoryManager](../src/Services/InventoryManager.php)
   - `post(ESolution\Inventory\DTO\DocumentData $data): ESolution\Inventory\Models\Document`
+  - `syncAccounting(int $documentId): ?string`
   - `transfer(ESolution\Inventory\DTO\TransferData $data): ESolution\Inventory\Models\Document`
   - `reverse(ESolution\Inventory\DTO\ReversalRequest $request): ESolution\Inventory\Models\Document`
   - `resumeApproved(int $documentId): ESolution\Inventory\Models\Document`
@@ -47,6 +49,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [ESolution\Inventory\Services\PostingEngine](../src/Services/PostingEngine.php)
   - `post(ESolution\Inventory\DTO\DocumentData $data): ESolution\Inventory\Models\Document`
   - `resumeApproved(int $documentId): ESolution\Inventory\Models\Document`
+  - `syncAccounting(int $documentId): ?string`
 - [ESolution\Inventory\Services\ReservationService](../src/Services/ReservationService.php)
   - `reserve(int $itemId, float $qty, int $warehouseId, string $sourceType, string $sourceId): ESolution\Inventory\Models\Reservation`
   - `release(int $id, ?float $qty [optional]): ESolution\Inventory\Models\Reservation`
@@ -98,6 +101,8 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `resolve(ESolution\Inventory\Models\DocumentLine $line): ?ESolution\Inventory\Contracts\MovementPolicy`
   - `resolvedModel(ESolution\Inventory\Models\DocumentLine $line): string`
 - [ESolution\Inventory\Contracts\OwnershipNeutralMovementPolicy](../src/Contracts/OwnershipNeutralMovementPolicy.php)
+- [ESolution\Inventory\Contracts\ValidatesAccountingPosting](../src/Contracts/ValidatesAccountingPosting.php)
+  - `validate(ESolution\Inventory\Models\Document $document, ESolution\Inventory\DTO\AccountingPostingData $data): void`
 
 ## asset
 

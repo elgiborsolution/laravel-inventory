@@ -2,6 +2,7 @@
 
 namespace ESolution\Inventory\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -13,6 +14,22 @@ class StockLedger extends Model
     public function documentLine(): BelongsTo
     {
         return $this->belongsTo(DocumentLine::class);
+    }
+
+    /**
+     * Net quantity and value (in minus out) aggregated in SQL instead of loading every ledger row.
+     *
+     * @param Builder<self> $query
+     * @return array{float, float}
+     */
+    public static function signedTotals(Builder $query): array
+    {
+        $totals = $query->toBase()->selectRaw(
+            "COALESCE(SUM(CASE WHEN direction = 'in' THEN qty ELSE -qty END), 0) AS net_qty, "
+            . "COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END), 0) AS net_amount",
+        )->first();
+
+        return [round((float) ($totals->net_qty ?? 0), 6), round((float) ($totals->net_amount ?? 0), 6)];
     }
 
     public function save(array $options = []): bool
