@@ -28,22 +28,33 @@ Facade `ESolution\Inventory\Facades\Inventory` -> `Services\InventoryManager` (a
 
 | Method | Purpose |
 |---|---|
-| `post(DocumentData $d): Document` | Post a stock document (receipt, issue, adjustment, count, ...) |
-| `transfer(TransferData $d): Document` | Warehouse/rack transfer at exact issue value |
-| `reverse(ReversalRequest $r): Document` | Exact-cost reversal of a posted document (once) |
+| `post(DocumentData $data): Document` | Post a stock document (receipt, issue, adjustment, count, ...) |
+| `transfer(TransferData $data): Document` | Warehouse/rack transfer at exact issue value |
+| `reverse(ReversalRequest $request): Document` | Exact-cost reversal of a posted document (once) |
 | `resumeApproved(int $documentId): Document` | Post an approved document (exactly once) |
 | `syncAccounting(int $documentId): ?string` | (Re)post the document's journal; returns journal id |
-| `reserve(int $itemId, $qty, int $warehouseId, string $sourceType, string $sourceId): Reservation` | Reserve stock |
-| `release(int $reservationId, $qty = null)`, `consume(int $reservationId, $qty, string $idempotencyKey, ?int $documentLineId = null)` | Release / consume a reservation |
+| `reserve(int $itemId, int\|float\|string $qty, int $warehouseId, string $sourceType, string $sourceId): Reservation` | Reserve stock |
+| `release(int $id, int\|float\|string\|null $qty = null): Reservation` | Release a reservation (all when `$qty` is null) |
+| `consume(int $id, int\|float\|string $qty, string $key, ?int $lineId = null): Reservation` | Consume a reservation; `$key` is the idempotency key |
 | `availability(int $itemId, int $warehouseId): StockAvailability` | On hand, reserved, locked, available |
-| `stockCard(...)`, `movements(...)`, `valuation(...)` | Read-only queries |
-| `lock(...)`, `freeze(...)`, `unlock(int $lockId)` | Quantity locks / scope freeze |
-| `defineKit(int $kitItemId, array $components)`, `reserveKit(...)`, `kitAvailability(...)` | Bundles / kits |
+| `stockCard(int $itemId, int $warehouseId, ?int $storageLocationId = null): array` | Stock Card balances |
+| `movements(int $itemId, string $scopeType, int $scopeId, ?string $fromDate = null, ?string $toDate = null): array` | Ledger movements |
+| `valuation(string $scopeType, int $scopeId, ?int $itemId = null): array` | Stock valuation |
+| `lock(int $itemId, string $scopeType, int $scopeId, int\|float\|string $qty, ?string $reason = null, ?\DateTimeInterface $expiresAt = null): StockLock` | Quantity lock |
+| `freeze(?int $itemId, string $scopeType, int $scopeId, ?string $reason = null, ?\DateTimeInterface $expiresAt = null): StockLock` | Freeze a scope (all items when `$itemId` is null) |
+| `unlock(int $lockId): StockLock` | Remove a lock or freeze |
+| `defineKit(int $kitItemId, array $components): void` | Define kit components |
+| `reserveKit(int $kitItemId, int\|float\|string $kitQty, int $warehouseId, string $sourceType, string $sourceId): array` | Reserve kit components |
+| `kitAvailability(int $kitItemId, int $warehouseId): int` | Kits buildable from stock |
 
-DTOs (`DTO\`): `DocumentData(type, organizationId, trxDate, lines, externalId?, sourceType='inventory', sourceId?, ...,
-additionalJournalLines, accountingServiceCode?, tenantIdentity?, approval*...)`, `LineData(itemId, uomId,
-warehouseId, qty, storageLocationId?, ..., unitCost?, batchId?, serialId?, meta, transactionPrice?, ...)`,
-`TransferData`, `ReversalRequest(documentId, reason, externalId?)`. Models in `Models\` (tables `inv_*`).
+Use these parameter names for named arguments; the `@method` tags on the facade docblock differ for
+`release`/`consume` (`$reservationId`, `$idempotencyKey`, `$documentLineId`) and are not callable by those names.
+
+DTOs (`DTO\`), constructor parameters in order (`?` = nullable with default):
+- `DocumentData(string $type, int $organizationId, string $trxDate, array $lines, ?string $externalId, string $sourceType = 'inventory', ?string $sourceId, ?string $partyType, ?string $partyId, array $meta = [], array $additionalJournalLines = [], ?string $accountingServiceCode, mixed $tenantIdentity = null, string $approvalAction = 'create', array $approvalData = [], array $approvalMetadata = [], array $reservationConsumptions = [])`
+- `LineData(int $itemId, int $uomId, int $warehouseId, int|float|string $qty, ?int $storageLocationId, int|float|string $qtyBonus = 0.0, int|float|string|null $unitCost, ?int $batchId, ?int $serialId, array $meta = [], int|float|string|null $transactionPrice, int|float|string $discountPerUnit = 0.0, int|float|string|null $totalCost)`
+- `TransferData(int $organizationId, int $targetWarehouseId, string $trxDate, string $externalId, array $lines, string $sourceType = 'inventory', ?string $sourceId)`
+- `ReversalRequest(int $documentId, string $reason, ?string $externalId)` Models in `Models\` (tables `inv_*`).
 
 Contracts (`Contracts\`) for host extension through the container: `CostingDriver`, `MovementPolicy`,
 `MovementPolicyRegistry`, `DocumentTypeRegistry`, `AccountingBridge`, `AccountingJournalGateway`,
@@ -58,7 +69,7 @@ Routes: none. The package registers no HTTP routes.
 ## Config (`config/inventory.php`)
 
 - `organization.levels`, `storage.levels`: enabled organization and storage depth.
-- `costing`: `default_method` (`fifo`), `scope` (`warehouse`/`rack`), `negative_stock_cost`, `weighted_average.basis`.
+- `costing`: `default_method` (`fifo`), `scope` (`warehouse`/`rack`), `weighted_average.basis`. `negative_stock_cost` is present but **not read by any code** (reserved; changing it has no effect).
 - `inventory_model.default`: movement model (`standard`).
 - `kits.explode_on_receipt`: explode kit receipts into components.
 - `idempotency.mode`: `return_existing` for retried `post()`.
@@ -66,7 +77,7 @@ Routes: none. The package registers no HTTP routes.
 - `accounting`: `enabled`, `connection`, `tenant_payload_key`, `document_mapping_keys`, `service_code_map`,
   `warehouse_inventory_accounts`.
 - `approval`: `register_approvable_types`, `rejection_status_map` (`draft` or `cancelled` per type).
-- `events.after_commit`.
+- `events.after_commit`: present but **not read by any code**. Events always dispatch after the outer transaction commits; setting it to `false` has no effect.
 
 ## Permissions
 
