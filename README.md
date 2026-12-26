@@ -261,8 +261,41 @@ additionalJournalLines: [
   which receives the components and splits the kit cost by each component's
   `cost_share` (default equal per component line; half-up rounding, remainder on
   the last component). A kit bill cannot be changed while its components have open
-  reservations. Kit lines are not supported by `transfer()` or stock counts; components
-  that require batch/serial numbers cannot be issued through a kit.
+  reservations.
+
+  *Transfer a kit:* pass the kit as a `transfer()` line. Each component moves with
+  its own costing method (FIFO, FEFO, Moving or Weighted Average): the component
+  qty is kit qty × qty per kit (rounded once), and the destination receives exactly
+  the value issued at the source, so the network value is conserved. The kit line
+  gets no ledger rows. Reservations and locks on the components apply as for a
+  plain transfer, and `reverse()` reverses the component lines.
+
+  ```php
+  Inventory::transfer(new TransferData(1, $targetWarehouseId, '2026-12-27', 'TR-KIT-1', [
+      new LineData($kitId, $uomId, $sourceWarehouseId, 3),
+  ]));
+  ```
+
+  *Count a kit:* a kit line in a `stock_count`/`stock_opname` document counts its
+  components, at counted kits × qty per kit, and each component gets its own variance.
+  A component counted both directly and through a kit, or through two kits, is
+  rejected as ambiguous.
+
+  *Tracked components:* a component whose item requires a batch
+  (`batch_required_on_receipt`) or serials (`serial_required_on_receipt`/
+  `serial_required_on_issue`) must be listed in the kit line's meta, otherwise the
+  posting is rejected. This applies to issue, receipt, transfer and count:
+
+  ```php
+  new LineData($kitId, $uomId, $warehouseId, 2, meta: ['components' => [
+      ['item_id' => $batchedId, 'batch_id' => 70],
+      ['item_id' => $serialisedId, 'serial_ids' => [11, 12, 13, 14]], // one serial per unit
+  ]]);
+  ```
+
+  A serial component gets one line per serial and cannot carry bonus quantity. A
+  batch component in a count is counted for that batch only. Serial components
+  cannot be counted through a kit; count them by serial.
 - **Transfers and destination references:** the transfer destination is a warehouse
   only (`TransferData::$targetWarehouseId`); there is no polymorphic destination
   reference. Link the business document (e.g. a transfer order) with

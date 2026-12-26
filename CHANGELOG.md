@@ -3,6 +3,20 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.1.0] - 2026-12-27
+
+### Added
+- Kit lines in `transfer()`: each component moves with its own costing method (FIFO, FEFO, Moving or
+  Weighted Average). Component qty is kit qty × qty per kit, rounded once, and the destination receives
+  exactly the value issued at the source. The kit line gets no ledger rows. Component reservations and
+  locks apply as for a plain transfer, and `reverse()` reverses the component lines.
+- Kit lines in stock counts: components are counted at counted kits × qty per kit, each with its own
+  variance. A component counted both directly and through a kit, or by two kits, is rejected as ambiguous.
+- Batch/serial-tracked kit components: pass `meta: ['components' => [['item_id' => …, 'batch_id' => …] or
+  ['item_id' => …, 'serial_ids' => […]]]]` on the kit line for issue, receipt, transfer and count. If a
+  required entry is missing, the posting is rejected. A serial component gets one line per serial. Serial
+  components cannot be counted through a kit.
+
 ## [4.0.1] - 2026-12-26
 
 ### Added

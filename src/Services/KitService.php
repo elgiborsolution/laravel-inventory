@@ -211,6 +211,87 @@ final class KitService
         return $shares;
     }
 
+    /**
+     * Caller tracking for a kit line's components, from its meta `components`: a list of
+     * `{item_id, batch_id?, serial_ids?}`. A component whose item requires a batch (`batch_required_on_receipt`)
+     * or serials (`serial_required_on_receipt`/`serial_required_on_issue`) must be listed.
+     *
+     * @param array<string, mixed> $meta
+     * @param list<array{item: Item, per_kit: string, cost_share: string}> $components
+     * @return array<int, array{batch_id: ?int, serial_ids: list<int>}> keyed by component item id
+     */
+    public function componentTracking(int $kitItemId, array $meta, array $components): array
+    {
+        $given = $meta['components'] ?? [];
+        if (! is_array($given) || ! array_is_list($given)) {
+            throw new \DomainException('Kit line meta "components" must be a list of {item_id, batch_id, serial_ids}.');
+        }
+        $componentIds = array_map(fn(array $component): int => (int) $component['item']->getKey(), $components);
+        $tracking = [];
+        foreach ($given as $entry) {
+            $itemId = is_array($entry) ? filter_var($entry['item_id'] ?? null, FILTER_VALIDATE_INT) : false;
+            $batchId = is_array($entry) && isset($entry['batch_id']) ? filter_var($entry['batch_id'], FILTER_VALIDATE_INT) : null;
+            $serialIds = is_array($entry) ? ($entry['serial_ids'] ?? []) : null;
+            if ($itemId === false || $batchId === false || ! is_array($serialIds) || ! array_is_list($serialIds)
+                || array_diff(array_keys($entry), ['item_id', 'batch_id', 'serial_ids']) !== []) {
+                throw new \DomainException('Kit line meta "components" must be a list of {item_id, batch_id, serial_ids}.');
+            }
+            $serialIds = array_map(fn($id) => filter_var($id, FILTER_VALIDATE_INT), $serialIds);
+            if (in_array(false, $serialIds, true) || count(array_unique($serialIds)) !== count($serialIds)) {
+                throw new \DomainException("Kit component {$itemId}: serial_ids must be distinct serial ids.");
+            }
+            if (! in_array($itemId, $componentIds, true)) {
+                throw new \DomainException("Item {$itemId} in the kit line meta is not a component of kit {$kitItemId}.");
+            }
+            if (isset($tracking[$itemId])) {
+                throw new \DomainException("Kit component {$itemId} is listed twice in the kit line meta.");
+            }
+            $tracking[$itemId] = ['batch_id' => $batchId, 'serial_ids' => $serialIds];
+        }
+        foreach ($components as $component) {
+            $itemId = (int) $component['item']->getKey();
+            $policy = $component['item']->trackingPolicy();
+            if (($policy['batch_required_on_receipt'] ?? false) && ($tracking[$itemId]['batch_id'] ?? null) === null) {
+                throw new \DomainException("Kit {$kitItemId} component {$itemId} requires a batch: pass meta components [{item_id: {$itemId}, batch_id: ...}] on the kit line.");
+            }
+            if ((($policy['serial_required_on_receipt'] ?? false) || ($policy['serial_required_on_issue'] ?? false))
+                && ($tracking[$itemId]['serial_ids'] ?? []) === []) {
+                throw new \DomainException("Kit {$kitItemId} component {$itemId} requires serials: pass meta components [{item_id: {$itemId}, serial_ids: [...]}] on the kit line.");
+            }
+        }
+
+        return $tracking;
+    }
+
+    /**
+     * Document lines for one component: a single line, or one line per serial (exactly one serial per unit).
+     * A receipt $total is split over serial lines (remainder on the last), so the lines sum to it exactly.
+     *
+     * @param array{batch_id: ?int, serial_ids: list<int>}|null $tracking
+     * @return list<array{qty: string, bonus: string, batch_id: ?int, serial_id: ?int, total: ?string}>
+     */
+    public static function componentSlices(int $itemId, string $qty, string $bonus, ?array $tracking, ?string $total = null): array
+    {
+        $serials = $tracking['serial_ids'] ?? [];
+        $batchId = $tracking['batch_id'] ?? null;
+        if ($serials === []) {
+            return [['qty' => $qty, 'bonus' => $bonus, 'batch_id' => $batchId, 'serial_id' => null, 'total' => $total]];
+        }
+        if (Decimal::cmp($bonus, 0) !== 0 || Decimal::cmp($qty, count($serials)) !== 0) {
+            throw new \DomainException("Kit component {$itemId} needs one serial per unit: {$qty} units, " . count($serials) . ' serial(s), no bonus.');
+        }
+        $slices = [];
+        $allocated = '0';
+        foreach ($serials as $index => $serialId) {
+            $share = $total === null ? null
+                : ($index === count($serials) - 1 ? Decimal::sub($total, $allocated) : Decimal::div($total, count($serials)));
+            $allocated = Decimal::add($allocated, $share ?? 0);
+            $slices[] = ['qty' => '1.000000', 'bonus' => '0.000000', 'batch_id' => $batchId, 'serial_id' => $serialId, 'total' => $share];
+        }
+
+        return $slices;
+    }
+
     public static function roundHalfUp(string $value, int $scale = 6): string
     {
         return Decimal::round($value, $scale);
