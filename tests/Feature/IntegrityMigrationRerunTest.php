@@ -22,8 +22,8 @@ it('reruns the integrity constraints migration after a partial failure', functio
 
     expect(DB::table('migrations')->where('migration', $migration)->exists())->toBeTrue()
         ->and(Schema::hasIndex('inv_batches', 'inv_batch_id_item_unique', 'unique'))->toBeTrue()
-        ->and(Schema::hasForeignKey('inv_cost_layers', ['batch_id', 'item_id']))->toBeTrue()
-        ->and(Schema::hasForeignKey('inv_document_lines', ['serial_id', 'item_id']))->toBeTrue();
+        ->and(collect(Schema::getForeignKeys('inv_cost_layers'))->contains('columns', ['batch_id', 'item_id']))->toBeTrue()
+        ->and(collect(Schema::getForeignKeys('inv_document_lines'))->contains('columns', ['serial_id', 'item_id']))->toBeTrue();
     expect(fn() => DB::table('inv_stock_locks')->insert(['scope_type' => 'bogus', 'scope_id' => 1]))
         ->toThrow(\Illuminate\Database\QueryException::class);
 });
