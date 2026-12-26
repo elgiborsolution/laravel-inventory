@@ -243,7 +243,11 @@ additionalJournalLines: [
   `ReservationRepository` can be rebound.
 - **Tracking** rules resolve from the item category's `policies.tracking`, overridden
   key by key by the item's `tracking`. Certificates attach only to an existing
-  Batch or Serial.
+  Batch or Serial. Postings move the `inv_serials` row with the stock, inside the
+  posting transaction and with the row locked. A receipt (or the inbound side of a
+  transfer) sets `in_stock` at the line's warehouse/storage location. An issue
+  requires `in_stock` at that location and sets `issued`. `reverse()` restores the
+  previous state, and rejects the reversal if the serial has moved since.
 - **Bundle/Kit:** an item with `item_type = 'kit'` holds no stock; its bill lives in
   `inv_kit_components`. Define it with `Inventory::defineKit($kitId, [['item_id' =>
   $componentId, 'qty' => 2, 'uom_id' => $uomId], ...])` (qty per one kit base unit;
@@ -261,8 +265,54 @@ additionalJournalLines: [
   which receives the components and splits the kit cost by each component's
   `cost_share` (default equal per component line; half-up rounding, remainder on
   the last component). A kit bill cannot be changed while its components have open
-  reservations. Kit lines are not supported by `transfer()` or stock counts; components
-  that require batch/serial numbers cannot be issued through a kit.
+  reservations.
+
+  *Transfer a kit:* pass the kit as a `transfer()` line. Each component moves with
+  its own costing method (FIFO, FEFO, Moving or Weighted Average): the component
+  qty is kit qty × qty per kit (rounded once), and the destination receives exactly
+  the value issued at the source, so the network value is conserved. The kit line
+  gets no ledger rows. Reservations and locks on the components apply as for a
+  plain transfer, and `reverse()` reverses the component lines.
+
+  ```php
+  Inventory::transfer(new TransferData(1, $targetWarehouseId, '2026-12-27', 'TR-KIT-1', [
+      new LineData($kitId, $uomId, $sourceWarehouseId, 3),
+  ]));
+  ```
+
+  For rack-located components, give a component's `source_storage_location_id` and
+  `target_storage_location_id` in the kit line meta `components` (transfer lines only).
+  Each must belong to its warehouse.
+
+  *Count a kit:* a kit line in a `stock_count`/`stock_opname` document counts its
+  components, and each component gets its own variance. The kit line meta `mode` is
+  required. `replace` sets each component's count to counted kits × qty per kit (any
+  loose units are counted as missing). `add_to_loose` adds each component's separately
+  counted `loose_qty`, which is required for every component (0 if none). A component
+  counted both directly and through a kit, or through two kits, is rejected as ambiguous.
+
+  ```php
+  new LineData($kitId, $uomId, $warehouseId, 2, meta: ['mode' => 'add_to_loose', 'components' => [
+      ['item_id' => $componentA, 'loose_qty' => 1],
+      ['item_id' => $componentB, 'loose_qty' => 0],
+  ]]);
+  ```
+
+  *Tracked components:* a component whose item requires a batch
+  (`batch_required_on_receipt`) or serials (`serial_required_on_receipt`/
+  `serial_required_on_issue`) must be listed in the kit line's meta, otherwise the
+  posting is rejected. This applies to issue, receipt, transfer and count:
+
+  ```php
+  new LineData($kitId, $uomId, $warehouseId, 2, meta: ['components' => [
+      ['item_id' => $batchedId, 'batch_id' => 70],
+      ['item_id' => $serialisedId, 'serial_ids' => [11, 12, 13, 14]], // one serial per unit
+  ]]);
+  ```
+
+  A serial component gets one line per serial and cannot carry bonus quantity. A
+  batch component in a count is counted for that batch only. Serial components
+  cannot be counted through a kit; count them by serial.
 - **Transfers and destination references:** the transfer destination is a warehouse
   only (`TransferData::$targetWarehouseId`); there is no polymorphic destination
   reference. Link the business document (e.g. a transfer order) with

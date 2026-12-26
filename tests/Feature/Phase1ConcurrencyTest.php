@@ -141,3 +141,24 @@ test('FR-07 concurrent kit issues sharing a component cannot oversell it', funct
         ->and(Decimal::of(CostLayer::query()->where('item_id', 1)->sum('remaining_qty')))->toBe($onHand)
         ->and(StockLedger::query()->where('item_id', 10)->exists())->toBeFalse();
 });
+
+test('FR-07 a concurrent kit transfer, kit issue and plain issue lock components in one order and cannot oversell', function (): void {
+    DB::table('inv_organizations')->insert(['id' => 2, 'type' => 'warehouse', 'code' => 'BRANCH', 'name' => 'Branch']);
+    DB::table('inv_items')->insert([
+        ['id' => 3, 'sku' => 'STOCK-2', 'name' => 'Second Stock Item', 'item_type' => 'stock', 'item_category_id' => 1, 'base_uom_id' => 1, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()],
+        ['id' => 10, 'sku' => 'KIT-1', 'name' => 'Gift Kit', 'item_type' => 'kit', 'item_category_id' => 1, 'base_uom_id' => 1, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()],
+    ]);
+    $manager = app(InventoryManager::class);
+    $manager->defineKit(10, [['item_id' => 1, 'qty' => 2, 'uom_id' => 1], ['item_id' => 3, 'qty' => 1, 'uom_id' => 1]]);
+    $manager->post(new \ESolution\Inventory\DTO\DocumentData('purchase_receipt', 1, '2026-08-31', [new \ESolution\Inventory\DTO\LineData(3, 1, 1, 5, unitCost: 7)], 'GR-KIT-3'));
+
+    // Item 1 has 5 on hand: a 2-kit transfer or issue needs 4 and the plain issue 3, so exactly one can post.
+    $results = concurrentStockOperations([['kit-transfer', 'TR-KIT-A:2'], ['kit', 'GI-KIT-B:2'], ['issue', 'GI-PLAIN:3']]);
+
+    expect(count(array_filter($results, fn($result) => isset($result['id']))))->toBe(1)
+        ->and(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(2)
+        ->and(Decimal::cmp($manager->availability(1, 1)->onHandQty, 0))->toBeGreaterThanOrEqual(0)
+        ->and(Decimal::of(CostLayer::query()->where('item_id', 1)->sum('remaining_qty')))
+        ->toBe(Decimal::add($manager->availability(1, 1)->onHandQty, $manager->availability(1, 2)->onHandQty))
+        ->and(StockLedger::query()->where('item_id', 10)->exists())->toBeFalse();
+});

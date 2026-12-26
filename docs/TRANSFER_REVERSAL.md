@@ -32,6 +32,9 @@ $reversal = Inventory::reverse(new ReversalRequest(
 
 - Transfer: active standard stock items, base UOM, no serial or batch tracking,
   FIFO costing at warehouse scope; source and target warehouses must differ.
+  A kit line (since 4.1.0) moves its components with their own costing method,
+  carrying the exact issued value to the destination. Tracked components take
+  their batch/serials from the kit line meta `components` (see README Bundle/Kit).
 - Reversal: any costing method (FIFO/FEFO, Moving Average, Weighted Average), any
   costing scope (warehouse or rack), any UOM, and batch/serial-tracked lines. The
   reversal mirrors each original line (location, batch, serial) and restores the
