@@ -214,7 +214,8 @@ test('real accounting journals a transfer between inventory accounts and reverse
         ->and($reversal->accounting_journal_id)->toBe((string) $reversing->id)
         ->and(app(InventoryManager::class)->syncAccounting($reversal->id))->toBe((string) $reversing->id)
         ->and(DB::table('acc_journal_entries')->where('is_reversal', true)->count())->toBe(1)
-        ->and(DB::table('acc_journal_entries')->whereKey($journal->id)->value('is_reversal'))->toBeFalsy();
+        ->and((bool) DB::table('acc_journal_entries')->where('id', $journal->id)->value('is_reversal'))->toBeFalse()
+        ->and(DB::table('acc_journal_entries')->where('id', $journal->id)->exists())->toBeTrue();
 });
 
 test('real accounting skips the journal for a transfer within one inventory account', function (): void {
