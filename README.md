@@ -10,7 +10,7 @@ a General Ledger and does not own journal tables.
 
 ## Installation
 
-Requires **Laravel 12 or 13** and PHP **8.2 or later** for Core and all nine modules. The selected Laravel
+Requires **Laravel 12 or 13** and PHP **8.3 or later** for Core and all nine modules. The selected Laravel
 version and other dependencies may require a newer PHP version.
 
 Core now bundles all nine modules with runtime autoload. Install Core once;
@@ -33,7 +33,7 @@ untuk contoh penggunaan dan batas tanggung jawab aplikasi host.
 
 ```bash
 composer require elgibor-solution/laravel-inventory
-php artisan vendor:publish --tag=inventory-config
+php artisan inventory:install   # publishes inventory-config (keeps an existing file unless --force)
 php artisan migrate
 php artisan inventory:validate-config
 ```
@@ -55,7 +55,7 @@ installation with separately installed modules.
 Panduan [input, hasil service, error, dan retry](docs/SALES_PURCHASING_INTEGRATION.md#panduan-input-dan-hasil-service)
 memuat contoh Core dan navigasi ke service kesembilan modul. JSON model adalah
 proyeksi contoh, bukan kontrak endpoint HTTP bawaan. Untuk extension points lihat
-[service internal](docs/ECOSYSTEM_RELEASE.md#referensi-service-internal).
+[service internal](docs/INSTALLATION.md#16-referensi-service-internal).
 
 ## Configuration
 
@@ -168,6 +168,12 @@ The optional Automotive package under `packages/automotive` provides serial
 Compliance tracking, ordinary Core work-order parts issues, and usage reporting.
 See [Automotive documentation](packages/automotive/README.md) for external
 references and the fail-closed accounting decision.
+
+## Permissions
+
+The package registers no HTTP routes; permission guards are therefore N/A. Host
+applications that expose inventory endpoints must authorize them with
+`Inventory.<Resource>.<Action>` permissions (e.g. `Inventory.Documents.Post`).
 
 ## Posting example
 
@@ -337,146 +343,6 @@ additionalJournalLines: [
   enabled level under an active parent of a higher level; disabling a level only
   affects new nodes.
 
-### Events
-
-| Event | Dispatched |
-|---|---|
-| `Events\DocumentPosted` | Once per document reaching `posted` (post, approved resume, transfer, reversal), after the outer transaction commits; never for rolled-back or approval-paused documents. |
-| `Events\AccountingSyncFailed` | After commit, when the external journal call failed (the document stays posted). |
-| `Events\ReorderPointReached` | After commit, once per newly opened reorder notification. |
-
-### Retry and idempotency
-
-| Operation | Retry behaviour |
-|---|---|
-| `post()` | Idempotent per `(organization_id, source_type, external_id)`; a different payload with the same key is rejected. Without `externalId` every call creates a document. |
-| `transfer()` / `reverse()` | Idempotent per external ID (reversal default `reversal:{id}`); a document can be reversed once. |
-| `resumeApproved()` | Exactly once; duplicates return the posted document. |
-| `consume()` | Idempotent per `(reservation, idempotency key)`; a different payload is rejected. |
-| `syncAccounting()` | Idempotent per source document. |
-| `release($id)` | Full release (no quantity) is safe to retry: a second call is rejected because nothing remains. A partial `release($id, $qty)` is **not** idempotent. |
-| `reserve()`, `lock()`, `freeze()` | **Not** idempotent: a retry creates another row. After an unknown outcome look the row up (reservations by `source_type`/`source_id`) before retrying. |
-| `unlock()`, `inventory:reorder:check` | Idempotent. |
-
-All of these run in a database transaction with row locks; a failure leaves no partial effect.
-
-## HTTP routes and permissions
-
-The package registers no HTTP routes; permission guards are therefore N/A. Host
-applications that expose inventory endpoints must authorize them with
-`Inventory.<Resource>.<Action>` permissions (e.g. `Inventory.Documents.Post`).
-
-## Upgrading
-
-### 4.0 (from 3.x)
-
-Major release: quantity and money math now uses bcmath on decimal strings (6 decimals,
-half-up; division at 12 decimals before the final rounding) instead of float, in Core and
-in the bundled modules (`packages/*`, which now require Core `^4.0`). No migration.
-Compare returned values with `ESolution\Inventory\Support\Decimal::cmp()` or `bccomp()`,
-not `===` or float casts.
-
-- **Return types changed from float to string** (6-decimal numeric strings such as
-  `"8.000000"`). Arithmetic and loose comparisons (`<`, `==`) on them still work in PHP,
-  but strict checks (`=== 8.0`, `is_float()`) and JSON output (`"8.000000"` instead of
-  `8`) change:
-  - `StockAvailability::$onHandQty`, `$reservedQty`, `$lockedQty`, `$availableQty` and
-    `availableQty()`;
-  - `Inventory::valuation()` (`qty`, `value`), `movements()` (`qty`, `qty_bonus`,
-    `unit_cost`, `amount`) and every amount/quantity in `stockCard()` rows;
-  - `CostingResult::$quantity`, `$unitCost`, `$amount` and its allocations;
-  - `AccountingPostingData::$totalCost` and the `amount` of the journal lines sent to
-    laravel-accounting (which parses strings with bcmath);
-  - `Item::baseUnitsPer()`, `Item::toBaseQty()`, `KitService::componentQty()`,
-    `Reservation::$remaining_qty`, `StockLedger::signedTotals()`;
-  - the `_inventory_pricing` and `_stock_count` line metadata values;
-  - bundled modules: Project `AllocationData::$qty` and `AllocationTotals`, Retail
-    `ConsignmentPosition`, WMS `PickingRequest`/`PutAwayRequest`/`PickingSuggestion::$qty`,
-    `LocationInventory::quantity()` and `LocationCandidates::occupiedQty()`/`itemQty()`,
-    Manufacturing `BomComponentData::$qty`/`ProductionOrderData::$plannedQty`, Food
-    `RecipeComponentData::$qty`/`RecipeBatchData::$plannedQty`.
-  Decimal model attributes (Core ledgers, layers, document lines, stock cards,
-  reservations, locks, kit components, reorder rules, and the bundled modules' BOM/Recipe,
-  Production Order, WMS, consignment and Project models) are cast with
-  `ESolution\Inventory\Support\DecimalCast`: 6-decimal strings on every driver,
-  SQLite included (previously floats there, and `float` casts in the bundled modules).
-  A subclass that overrides `Item::baseUnitsPer()`/`toBaseQty()` with a `float` return
-  type must change it to `string`.
-- **Inputs accept `int|float|string`.** `LineData`, `ReservationConsumptionData`,
-  `reserve()`, `reserveKit()`, `release()`, `consume()`, `lock()` and the bundled modules'
-  quantity/cost parameters and DTOs take decimal strings;
-  pass strings for exact values (a float such as `123456789012.345678` has already lost
-  digits). Non-numeric strings, NaN, INF and scientific notation (`1e5`) are rejected.
-- `ReservationRepository::activeRemaining()` now returns `int|float|string`; existing
-  implementations returning `float` stay valid.
-- `CostingDriver::issue()`/`receipt()` take numeric strings (`string $quantity`, etc.)
-  instead of `float`. A custom driver must change those parameter types to `string` (or a
-  wider `int|float|string`) and should compute with `Decimal`/bcmath.
-- Idempotency hashes use canonical 6-decimal strings, so `5`, `5.0`, `'5'` and
-  `'5.000000'` are the same payload. Hashes of documents and reservation consumptions
-  posted under 3.x change: let in-flight retries finish (or abandon them) before
-  upgrading, or a retry spanning the upgrade is rejected as a different payload.
-- An issue that empties a costing pool now takes the pool's exact remaining value (FIFO
-  included, previously average costing only), so a pool at quantity 0 is worth exactly 0.
-  Receipt ledger amounts are the exact `qty × unitCost`; the layer unit cost is that amount
-  ÷ (paid + bonus quantity) rounded to 6 decimals.
-
-### 3.1
-
-Run the new migrations. They add `inv_stock_locks.mode`, the reorder tables,
-composite batch/serial ownership foreign keys, and CHECK constraints (triggers on
-SQLite) for reservation totals and `scope_type` (`warehouse`/`rack`). Existing rows
-that violate them make the migration fail; fix them first.
-
-- Items resolving to `weighted_average` were silently costed as FIFO before; they
-  are now valued by Weighted Average. Unknown costing methods are now rejected.
-- Rows in `inv_stock_locks` (previously only reducing `availability()`) now block
-  outbound movement of the locked quantity.
-- Category `policies.tracking` now applies to its items.
-- Creating `Certificate`, `Organization` and `StorageLocation` models now validates
-  ownership and level configuration (see above).
-- New nullable `inv_stock_ledgers.costing_method` records the method that costed
-  each movement; older rows stay NULL.
-- New table `inv_kit_components` and `item_type = 'kit'` (see Bundle/Kit). The
-  package now requires `ext-bcmath`.
-
-### 3.0
-
-- **Laravel 11 support dropped** (every 11.x release is blocked by security
-  advisories). Requires Laravel 12 or 13, PHP ^8.2.
-- **Units of measure are converted.** Lines in a non-base UOM are posted to the
-  ledger, cost layers and Stock Card in base units (`qty × factor`, unit cost
-  `÷ factor`) using `inv_uom_conversions` (direct or inverse row). Stock lines
-  whose UOM has no conversion to the item's base UOM are now rejected. Add the
-  missing conversion rows before upgrading.
-- **Fulfilment issues respect reservations.** Document types listed in
-  `inventory.policies.reservation.protect_on` (default `goods_issue`,
-  `sales_delivery`, `sale`, `work_order_parts_issue`) may not consume stock
-  reserved for a different `source_type`/`source_id` (unless negative stock
-  is `allow`). Stock counts, adjustments and write-offs are never blocked. Issue
-  fulfilment documents with the reservation's source reference.
-- **Accounting is posted after commit.** Run the new migration (it adds
-  `accounting_journal_id`, `accounting_synced_at` and `accounting_error` to
-  `inv_documents`, and marks already-posted documents as synced). Mapping errors
-  still roll back. An external accounting failure no longer throws: the document
-  stays posted, the error is logged and stored in `accounting_error`, and
-  `Events\AccountingSyncFailed` is dispatched. Retry with
-  `php artisan inventory:accounting:sync` (`--list` shows pending documents) or
-  `Inventory::syncAccounting($documentId)`. Both are idempotent, and the method
-  must be called outside a DB transaction (a REPEATABLE READ snapshot could miss
-  a journal created by another worker).
-  Documents posted before the upgrade have no `_accounting_context.skip` flag;
-  don't manually re-sync pre-upgrade ownership-neutral (consignment) receipts.
-  Units are converted and rounded to 6 decimals; batch/serial-tracked lines must
-  use the base UOM. Inbound journals must include the credit side in
-  `additionalJournalLines`. `source_id` is sent as a string; on PostgreSQL use
-  the laravel-accounting release with a string `source_id` column.
-- Negative-stock cost layers are dated by the document `trx_date`.
-- Custom `AccountingBridge` implementations may implement
-  `Contracts\ValidatesAccountingPosting` to validate inside the transaction.
-
-## Development checks
-
 For atomic warehouse and rack transfers of any stock item and exact-cost corrections, see
 [Transfer and reversal](docs/TRANSFER_REVERSAL.md). Since 4.3.0 a transfer line takes any costing
 method and scope, batches, serials and racks:
@@ -499,17 +365,46 @@ original journal. The reversal undoes the whole original journal, AP and tax lin
 dynamic; `inventory:accounting:validate` checks this. A rejected or cancelled reversal is terminal and does not block a new
 reversal request; only one pending or posted reversal per document is allowed.
 
-See the [ecosystem installation and release runbook](docs/ECOSYSTEM_RELEASE.md),
-[generated API/schema reference](docs/SOURCE_REFERENCE.md), and
-[release notes and known limitations](docs/RELEASE_NOTES.md). `composer release:preflight`
-checks the release register `IMPLEMENTATION_TODO.md`; it does not replace the release evidence in the runbook.
+## Events
+
+| Event | Dispatched |
+|---|---|
+| `Events\DocumentPosted` | Once per document reaching `posted` (post, approved resume, transfer, reversal), after the outer transaction commits; never for rolled-back or approval-paused documents. |
+| `Events\AccountingSyncFailed` | After commit, when the external journal call failed (the document stays posted). |
+| `Events\ReorderPointReached` | After commit, once per newly opened reorder notification. |
+
+## Retry and idempotency
+
+| Operation | Retry behaviour |
+|---|---|
+| `post()` | Idempotent per `(organization_id, source_type, external_id)`; a different payload with the same key is rejected. Without `externalId` every call creates a document. |
+| `transfer()` / `reverse()` | Idempotent per external ID (reversal default `reversal:{id}`); a document can be reversed once. |
+| `resumeApproved()` | Exactly once; duplicates return the posted document. |
+| `consume()` | Idempotent per `(reservation, idempotency key)`; a different payload is rejected. |
+| `syncAccounting()` | Idempotent per source document. |
+| `release($id)` | Full release (no quantity) is safe to retry: a second call is rejected because nothing remains. A partial `release($id, $qty)` is **not** idempotent. |
+| `reserve()`, `lock()`, `freeze()` | **Not** idempotent: a retry creates another row. After an unknown outcome look the row up (reservations by `source_type`/`source_id`) before retrying. |
+| `unlock()`, `inventory:reorder:check` | Idempotent. |
+
+All of these run in a database transaction with row locks; a failure leaves no partial effect.
+
+## Testing
+
+See the [installation guide and release runbook](docs/INSTALLATION.md),
+[generated API/schema reference](docs/SOURCE_REFERENCE.md),
+[release notes and known limitations](docs/RELEASE_NOTES.md) and the [roadmap](docs/ROADMAP.md).
 
 ```bash
-composer check
+composer check        # docs:check, test, analyse (PHPStan level 5 + baseline), format:check
 composer audit
 composer validate --strict
-composer release:preflight
+vendor/bin/esol-lint readme README.md
+vendor/bin/esol-lint money src packages
 ```
+
+Host applications test code that uses the package against a real database (SQLite works): post documents
+through `Inventory::post()` and assert ledger, availability and events with `Event::fake([DocumentPosted::class])`.
+There is no fake of the inventory services.
 
 Concurrency tests run real parallel PHP workers and need an isolated database:
 `INVENTORY_TEST_DATABASE=inventory_test_x INVENTORY_TEST_DRIVER=mysql|pgsql
@@ -518,6 +413,13 @@ INVENTORY_TEST_HOST=… INVENTORY_TEST_PASSWORD=… vendor/bin/pest tests/Featur
 
 The fresh baseline migrations are intended for new installations. Migration of
 legacy production data is outside the baseline package.
+
+## Upgrading
+
+4.4 is a minor release without API changes: PHP ^8.3 (8.2 hosts keep resolving 4.3.x), the new
+`elgibor-solution/laravel-support` dependency and an `inventory:install` command. 4.0 moved quantity and money math to
+bcmath decimal strings; 3.x changed UOM conversion, reservation-aware issues and post-commit accounting.
+Step-by-step notes for every release: [UPGRADE.md](UPGRADE.md).
 
 ## License
 

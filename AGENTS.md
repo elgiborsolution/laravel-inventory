@@ -7,8 +7,8 @@ vertical modules and optional accounting and approval bridges.
 ## Install
 
 ```bash
-composer require elgibor-solution/laravel-inventory    # PHP ^8.2, ext-bcmath, Laravel ^12|^13
-php artisan vendor:publish --tag=inventory-config      # config/inventory.php
+composer require elgibor-solution/laravel-inventory    # PHP ^8.3, ext-bcmath, Laravel ^12|^13
+php artisan inventory:install                          # publishes config/inventory.php (--force overwrites)
 php artisan migrate
 php artisan inventory:validate-config
 ```
@@ -131,15 +131,19 @@ Null bridges post without external calls. Run the real migrations (SQLite works)
 - Both bridges absent or disabled must not change stock-posting results (Null bridges).
 - Released migrations are immutable: new migration for schema changes, with rerun-safe guards (no
   `Schema::hasForeignKey`, it is missing on older Laravel 12).
-- `IMPLEMENTATION_TODO.md` is the input of `composer release:preflight`; keep its checkbox format.
+- Depends on `elgibor-solution/laravel-support` ^1.0 (only `InstallsPackage` for `inventory:install`); no routes,
+  no envelope, no tenancy resolver: the tenant is the caller-supplied `DocumentData::$tenantIdentity`.
 
 ## Working on this repo
 
 - `composer test` (Pest + Testbench), `composer analyse` (Larastan), `composer format:check` (php-cs-fixer),
   `composer docs:check` (regenerate with `php tools/reference.php > docs/SOURCE_REFERENCE.md` after changing
-  public `src/` signatures or migrations), `composer check` (all four), `composer release:preflight`,
-  `composer validate --strict`, `composer audit`.
+  public `src/` signatures or migrations), `composer check` (all four),
+  `composer validate --strict`, `composer audit`, `vendor/bin/esol-lint readme README.md`,
+  `vendor/bin/esol-lint money src packages`. PHPStan is level 5 with `phpstan-baseline.neon` (regenerate last;
+  fix new findings instead of baselining).
 - Tests: `tests/Feature`, `tests/Unit`, `tests/Architecture`, one `tests/<Module>Feature` per module; fakes in `tests/Fakes`.
-- CI: PHP 8.2 / Laravel 12 and 8.3 / Laravel 13; full suite and concurrency on MySQL 8.4 and PostgreSQL 16;
+- CI: PHP 8.3/8.4 x Laravel 12/13 (README and money lint in the 8.4/13 cell); full suite and concurrency on MySQL 8.4 and PostgreSQL 16;
   real accounting + approval packages job; coding standard; distribution tooling (Python).
-- CHANGELOG.md (Keep a Changelog); SemVer, tags without prefix (`4.3.1`). Breaking change -> major.
+- CHANGELOG.md (Keep a Changelog); SemVer, tags without prefix (`4.3.1`). Breaking change -> major, with a
+  section in `UPGRADE.md`. Open work: GitHub issues (P1) and `docs/ROADMAP.md`.

@@ -1,0 +1,115 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Strict comparison using \!\=\= between int\<0, max\> and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: packages/food/src/Models/RecipeComponent.php
+
+		-
+			message: '#^Instanceof between ESolution\\InventoryFood\\DTO\\RecipeComponentData and ESolution\\InventoryFood\\DTO\\RecipeComponentData will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: packages/food/src/Services/RecipeService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between int\<0, max\> and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: packages/manufacturing/src/Models/BomComponent.php
+
+		-
+			message: '#^Instanceof between ESolution\\InventoryManufacturing\\DTO\\BomComponentData and ESolution\\InventoryManufacturing\\DTO\\BomComponentData will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: packages/manufacturing/src/Services/BomService.php
+
+		-
+			message: '#^Parameter \#1 \$line of method ESolution\\InventoryRetail\\Services\\SettlementRecorder\:\:recordLine\(\) expects ESolution\\Inventory\\Models\\DocumentLine, Illuminate\\Database\\Eloquent\\Model given\.$#'
+			identifier: argument.type
+			count: 1
+			path: packages/retail/src/Services/SettlementRecorder.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type Carbon\\Carbon\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 2
+			path: src/Bridges/ExternalAccountingBridge.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between int\<0, max\> and null will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: src/Models/Certificate.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between int\<0, max\> and null will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: src/Models/Item.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Services/CostingMethodResolver.php
+
+		-
+			message: '#^Call to function is_a\(\) with arguments class\-string\<ESolution\\Inventory\\Contracts\\MovementPolicy\>, ''ESolution\\\\Inventory\\\\Contracts\\\\MovementPolicy'' and true will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Services/MovementPolicyManager.php
+
+		-
+			message: '#^Expression on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.expr
+			count: 2
+			path: src/Services/PostingEngine.php
+
+		-
+			message: '#^Instanceof between ESolution\\Inventory\\DTO\\ReservationConsumptionData and ESolution\\Inventory\\DTO\\ReservationConsumptionData will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Services/PostingEngine.php
+
+		-
+			message: '#^Offset ''loose_qty'' on array\{batch_id\: int\|null, serial_ids\: non\-empty\-list\<int\>, source_location_id\: int\|null, target_location_id\: int\|null, loose_qty\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Services/PostingEngine.php
+
+		-
+			message: '#^Parameter \#1 \$layers of method ESolution\\Inventory\\Drivers\\Costing\\MovingAverageDriver\:\:issue\(\) expects list\<array\{id\: int, qty\: float\|int\|string, unit_cost\: float\|int\|string\}\>, array\{array\{qty\: string, unit_cost\: string\}\} given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Services/PostingEngine.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type Carbon\\Carbon\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Services/PostingEngine.php
+
+		-
+			message: '#^Parameter \#1 \$callback of method Illuminate\\Database\\Eloquent\\Collection\<int,Illuminate\\Database\\Eloquent\\Model\>\:\:map\(\) expects callable\(Illuminate\\Database\\Eloquent\\Model, int\)\: array\{id\?\: int\<0, max\>, document_id\?\: int\<0, max\>, line_no\?\: int\<0, max\>, item_id\?\: int\<0, max\>, uom_id\?\: int\<0, max\>, qty\?\: mixed, qty_bonus\?\: string\|null, unit_cost\?\: mixed, warehouse_id\?\: int\<0, max\>, storage_location_id\?\: int\<0, max\>\|null, batch_id\?\: int\<0, max\>\|null, serial_id\?\: int\<0, max\>\|null, party_type\?\: string\|null, party_id\?\: string\|null, meta\?\: array\|null, created_at\?\: string\|null, updated_at\?\: string\|null, \.\.\.\<string, mixed\>\}, Closure\(ESolution\\Inventory\\Models\\DocumentLine\)\: array\{id\?\: int\<0, max\>, document_id\?\: int\<0, max\>, line_no\?\: int\<0, max\>, item_id\?\: int\<0, max\>, uom_id\?\: int\<0, max\>, qty\?\: mixed, qty_bonus\?\: string\|null, unit_cost\?\: mixed, warehouse_id\?\: int\<0, max\>, storage_location_id\?\: int\<0, max\>\|null, batch_id\?\: int\<0, max\>\|null, serial_id\?\: int\<0, max\>\|null, party_type\?\: string\|null, party_id\?\: string\|null, meta\?\: array\|null, created_at\?\: string\|null, updated_at\?\: string\|null, \.\.\.\<string, mixed\>\} given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Services/TransferReversalService.php
+
+		-
+			message: '#^Parameter \#1 \$line of method ESolution\\Inventory\\Services\\StockCardManager\:\:refresh\(\) expects ESolution\\Inventory\\Models\\DocumentLine, Illuminate\\Database\\Eloquent\\Model given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Services/TransferReversalService.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type Carbon\\Carbon\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Services/TransferReversalService.php
+
+		-
+			message: '#^Instanceof between ESolution\\Inventory\\Enums\\DocumentStatus and ESolution\\Inventory\\Enums\\DocumentStatus will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Services/WorkflowEngine.php

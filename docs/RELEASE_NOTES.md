@@ -6,7 +6,7 @@ bridge-enabled, tracked and non-FIFO transfers and reversals), the CHANGELOG win
 
 ## 3.1.0 — Core release gate
 
-Scope decision: the Core release covers Phases 0–4 of `IMPLEMENTATION_TODO.md` and
+Scope decision: the Core release covers Phases 0–4 of the former `IMPLEMENTATION_TODO.md` (removed in 4.4.0) and
 the Core-side halves of cross-package rules. Vertical phases (5–13) and
 cross-vertical items (e.g. ACG-08) are deferred to the separately distributed
 `laravel-inventory-*` packages, which do not exist as repositories yet; they are
@@ -30,7 +30,7 @@ the product decisions of 2026-12-25.
   pairs and the full catalog; repeat migrations, Core posting retry and teardown/reinstall.
 - Complete-catalog dependency and duplicate migration/table checks.
 - Generated service/contract and migration reference with a freshness check.
-- Conservative read-only release preflight; CI rejects tagged builds with open checklist blockers.
+- Conservative read-only release preflight (removed in 4.4.0 with the checklist).
 - Installation, ownership, operational and security-review guidance.
 
 ## Purchase, sale, and stock-count calculations
@@ -51,7 +51,7 @@ the product decisions of 2026-12-25.
 
 ## Known release blockers
 
-The authoritative register is [IMPLEMENTATION_TODO](../IMPLEMENTATION_TODO.md).
+Open work is tracked in GitHub issues and the [roadmap](ROADMAP.md) (the checklist was removed in 4.4.0).
 For 3.1.0 the Core RELEASE-GATE is clear: BLOCK-01, BLOCK-05, BLOCK-07 and the
 post-commit accounting amendment were decided on 2026-12-25 (CHANGELOG 3.1.0).
 

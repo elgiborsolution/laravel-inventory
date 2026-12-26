@@ -3,6 +3,31 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.4.0] - 2026-12-26
+
+Minor release, no API change. Upgrade notes: [UPGRADE.md](UPGRADE.md#from-43-to-44).
+
+### Added
+- `php artisan inventory:install [--force]`: publishes `inventory-config` (an existing file is kept unless
+  `--force`) and prints the next steps. Built on `elgibor-solution/laravel-support` ^1.0 (new dependency).
+- `UPGRADE.md` (the README "Upgrading" notes moved there), `docs/ROADMAP.md`, `.github/dependabot.yml`,
+  `.github/CODEOWNERS` (no required review).
+
+### Changed
+- Requires PHP ^8.3 (Composer keeps PHP 8.2 hosts on 4.3.x); bundled module manifests too. CI runs PHP 8.3/8.4 x
+  Laravel 12/13; the coding-standard job uses PHP 8.3.
+- PHPStan level 3 -> 5 with a baseline of the existing findings; README headings and money lint in CI.
+- README sections follow the shared skeleton (Installation, Configuration, Permissions, Events, Testing, Upgrading).
+
+### Removed
+- `IMPLEMENTATION_TODO.md`: every P0/acceptance/gate/blocker item was already checked; the 11 open P1 items are
+  GitHub issues #30, #31, #32, #33, #34, #35, #36, #37, #38, #39, #40, the P2 and vertical-deferred items are in `docs/ROADMAP.md`.
+- `tools/release-preflight.php`, the `composer release:preflight` script and its CI / distribution workflow steps
+  (they only read that checklist).
+- `docs/ECOSYSTEM_RELEASE.md`: its still-valid content (package ownership, APIs, troubleshooting, release
+  evidence, security notes, internal service reference) moved to `docs/INSTALLATION.md` sections 11-16.
+- The local Windows path in the `docs/INSTALLATION.md` path-repository example (now `../laravel-inventory`).
+
 ## [4.3.2] - 2026-12-26
 
 ### Added

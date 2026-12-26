@@ -187,6 +187,7 @@ final class InventoryServiceProvider extends ServiceProvider
                 ValidateApprovalCommand::class,
                 ValidateConfigurationCommand::class,
                 ListModulesCommand::class,
+                \ESolution\Inventory\Commands\InstallCommand::class,
             ]);
         }
     }

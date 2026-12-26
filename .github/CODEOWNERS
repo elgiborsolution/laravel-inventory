@@ -1,0 +1,4 @@
+# Money, migrations and auth: owner attention (review not required by branch protection).
+/database/migrations/ @elgibor-solution
+/src/ @elgibor-solution
+/packages/ @elgibor-solution
