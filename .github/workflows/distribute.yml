@@ -73,7 +73,7 @@ jobs:
             echo enabled=false >> "$GITHUB_OUTPUT"
             echo '::notice::GitHub Pages is not enabled (Settings > Pages > Source: GitHub Actions); the catalog is attached to the release only.'
           fi
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: steps.pages.outputs.enabled == 'true'
         with:
           path: build/site
