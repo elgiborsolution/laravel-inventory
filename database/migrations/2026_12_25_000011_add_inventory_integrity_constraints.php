@@ -50,7 +50,7 @@ return new class extends Migration {
     private function foreign(string $table, string $name, string $column, string $on): void
     {
         // Match by columns too: SQLite reports foreign keys without a name.
-        if (! Schema::hasForeignKey($table, $name) && ! Schema::hasForeignKey($table, [$column, 'item_id'])) {
+        if (! $this->hasForeignKey($table, $name) && ! $this->hasForeignKey($table, [$column, 'item_id'])) {
             Schema::table($table, fn(Blueprint $blueprint) => $blueprint->foreign([$column, 'item_id'], $name)->references(['id', 'item_id'])->on($on));
         }
     }
@@ -99,5 +99,17 @@ return new class extends Migration {
         });
         Schema::table('inv_serials', fn(Blueprint $table) => $table->dropUnique('inv_serial_id_item_unique'));
         Schema::table('inv_batches', fn(Blueprint $table) => $table->dropUnique('inv_batch_id_item_unique'));
+    }
+
+    // Schema::hasForeignKey() is missing on older Laravel 12; match by name or columns (SQLite has no names).
+    private function hasForeignKey(string $table, string|array $key): bool
+    {
+        foreach (Schema::getForeignKeys($table) as $fk) {
+            if (is_string($key) ? strcasecmp((string) ($fk['name'] ?? ''), $key) === 0 : $fk['columns'] === $key) {
+                return true;
+            }
+        }
+
+        return false;
     }
 };
