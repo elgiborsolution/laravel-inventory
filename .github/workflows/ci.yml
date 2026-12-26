@@ -12,7 +12,7 @@ jobs:
     name: Distribution tooling
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -31,7 +31,7 @@ jobs:
           - { php: '8.4', laravel: '13', testbench: '^11.0', pest: '^4.7', larastan: '^3.10', checks: true }
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -111,7 +111,7 @@ jobs:
       INVENTORY_TEST_USER: root
       INVENTORY_TEST_PASSWORD: root
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -162,7 +162,7 @@ jobs:
       INVENTORY_TEST_USER: root
       INVENTORY_TEST_PASSWORD: root
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -182,7 +182,7 @@ jobs:
     name: Coding standard
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
