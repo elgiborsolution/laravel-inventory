@@ -134,8 +134,8 @@ it('requires one serial per unit for a serial-tracked component', function (): v
     expect(fn() => kitPost('goods_issue', [new LineData(10, 1, 1, 1)], 'GI-NO-SERIAL'))->toThrow(DomainException::class, 'requires serial')
         ->and(fn() => kitPost('goods_issue', [new LineData(10, 1, 1, 1, meta: ['components' => [['item_id' => 1, 'serial_ids' => [1]]]])], 'GI-ONE-SERIAL'))
         ->toThrow(DomainException::class, 'one serial per unit')
-        ->and(fn() => kitPost('stock_count', [new LineData(10, 1, 1, 1, meta: ['mode' => 'replace', 'components' => [['item_id' => 1, 'serial_ids' => [1, 2]]]])], 'COUNT-SERIAL'))
-        ->toThrow(DomainException::class, 'cannot be stock-counted');
+        ->and(fn() => kitPost('stock_count', [new LineData(10, 1, 1, 1, meta: ['mode' => 'replace', 'components' => [['item_id' => 1, 'serial_ids' => [1]]]])], 'COUNT-SERIAL'))
+        ->toThrow(DomainException::class, 'one distinct serial id per counted unit');
 
     $issue = kitPost('goods_issue', [new LineData(10, 1, 1, 1, meta: ['components' => [['item_id' => 1, 'serial_ids' => [1, 2]]]])], 'GI-SERIAL');
     $transfer = kitTransfer(1, 'TR-SERIAL', ['components' => [['item_id' => 1, 'serial_ids' => [3, 4]]]]);

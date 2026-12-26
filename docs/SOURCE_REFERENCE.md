@@ -85,7 +85,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `validatedAccounting(ESolution\Inventory\Models\Document $document): ?ESolution\Inventory\DTO\AccountingPostingData`
   - `queueAccounting(ESolution\Inventory\Models\Document $document, ?ESolution\Inventory\DTO\AccountingPostingData $accountingData): void`
   - `syncAccounting(int $documentId): ?string`
-  - `transferComponent(ESolution\Inventory\Models\Document $document, ESolution\Inventory\DTO\LineData $out, int $targetWarehouseId, ?int $targetLocationId, int $lineNo): array`
+  - `transferSlice(ESolution\Inventory\Models\Document $document, ESolution\Inventory\DTO\LineData $out, int $targetWarehouseId, ?int $targetLocationId, int $lineNo): array`
   - `lockSerials(array $serialIds): void`
 - [ESolution\Inventory\Services\ReorderService](../src/Services/ReorderService.php)
   - `check(): array`

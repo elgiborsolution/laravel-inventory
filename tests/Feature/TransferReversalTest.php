@@ -116,10 +116,12 @@ it('protects reservations when transferring and reversing receipts', function ()
     expect($manager->availability(1, 1)->onHandQty)->toBe('5.000000');
 });
 
-it('fails closed for unsupported costing', function (): void {
+it('fails closed for a non-stock or inactive item', function (): void {
     $this->postReceipt();
-    config(['inventory.costing.default_method' => 'moving_average']);
-    expect(fn() => app(InventoryManager::class)->transfer(tentTransfer()))->toThrow(DomainException::class);
+    DB::table('inv_items')->insert(['id' => 7, 'sku' => 'SVC', 'name' => 'Service', 'item_type' => 'service', 'item_category_id' => 1, 'base_uom_id' => 1, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+    expect(fn() => app(InventoryManager::class)->transfer(new TransferData(1, 2, '2026-09-30', 'SVC', [new LineData(7, 1, 1, 1)])))->toThrow(DomainException::class, 'stock item');
+    DB::table('inv_items')->where('id', 1)->update(['is_active' => false]);
+    expect(fn() => app(InventoryManager::class)->transfer(tentTransfer()))->toThrow(DomainException::class, 'stock item');
     expect(Document::count())->toBe(1);
 });
 
@@ -129,12 +131,14 @@ it('rejects invalid warehouses quantities tracking and UOM', function (string $c
         'same warehouse' => new TransferData(1, 1, '2026-09-30', 'BAD', [new LineData(1, 1, 1, 1)]),
         'negative' => tentTransfer(-1),
         'precision' => tentTransfer(0.0000001),
-        'uom' => new TransferData(1, 2, '2026-09-30', 'BAD', [new LineData(1, 2, 1, 1)]),
-        'tracking' => new TransferData(1, 2, '2026-09-30', 'BAD', [new LineData(1, 1, 1, 1, serialId: 1)]),
+        'uom' => new TransferData(1, 2, '2026-09-30', 'BAD', [new LineData(1, 99, 1, 1)]),
+        'unknown serial' => new TransferData(1, 2, '2026-09-30', 'BAD', [new LineData(1, 1, 1, 1, serialId: 1)]),
+        'serial and batches' => new TransferData(1, 2, '2026-09-30', 'BAD', [new LineData(1, 1, 1, 1, meta: ['serial_ids' => [1], 'batches' => [['batch_id' => 1, 'qty' => 1]]])]),
+        'unknown meta' => new TransferData(1, 2, '2026-09-30', 'BAD', [new LineData(1, 1, 1, 1, meta: ['disposition' => 'x'])]),
     };
     expect(fn() => app(InventoryManager::class)->transfer($input))->toThrow(DomainException::class)
         ->and(Document::count())->toBe(1);
-})->with(['same warehouse', 'negative', 'precision', 'uom', 'tracking']);
+})->with(['same warehouse', 'negative', 'precision', 'uom', 'unknown serial', 'serial and batches', 'unknown meta']);
 
 it('reverses rack-scoped average-cost and batch-tracked documents exactly and rejects average reversals after a later movement', function (string $method): void {
     config(['inventory.costing.scope' => 'rack', 'inventory.costing.default_method' => $method]);

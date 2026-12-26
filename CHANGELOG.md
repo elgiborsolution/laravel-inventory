@@ -3,6 +3,28 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.3.0] - 2026-12-27
+
+### Added
+- `transfer()` accepts every stock item. Batch-tracked lines name a batch (`batchId`) or several
+  (meta `batches` `[{batch_id, qty}]`). Each batch moves with its own layers, is validated for issue
+  (expiry, recall, certificates) and arrives as the same batch. Serial-tracked lines list meta
+  `serial_ids` (or one `serialId`), one per unit; serial rows move. Moving and Weighted Average (period
+  and batch basis) transfer at the exact issue value, and the destination receives exactly that amount.
+  The source rack is the line storage location, the target rack is meta `target_storage_location_id`;
+  racks may differ within one warehouse. Rack costing scope is supported. Reversal restores all of these
+  exactly, including serial rows and batch layers.
+- The destination gets one layer per issued source layer, so FIFO cost tiers are not blended.
+- Serial stock counts: a count line for a serial-tracked item lists meta `serial_ids`. Missing serials
+  are issued as count loss, and known serials that are not in stock are received as found. Unknown
+  serials and serials in stock elsewhere are rejected. Kit count lines accept counted `serial_ids` for
+  serial components.
+
+### Changed
+- Plain transfer lines and kit components share one path (`PostingEngine::transferSlice()`, which
+  replaces `transferComponent()`). A transfer never books negative stock, even under
+  `negative_stock.mode = allow`.
+
 ## [4.2.0] - 2026-12-26
 
 ### Added

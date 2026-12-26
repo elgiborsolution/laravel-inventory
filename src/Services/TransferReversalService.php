@@ -12,6 +12,7 @@ use ESolution\Inventory\DTO\ReversalRequest;
 use ESolution\Inventory\DTO\TransferData;
 use ESolution\Inventory\Enums\DocumentStatus;
 use ESolution\Inventory\Events\DocumentPosted;
+use ESolution\Inventory\Models\Batch;
 use ESolution\Inventory\Models\CostAdjustment;
 use ESolution\Inventory\Models\CostLayer;
 use ESolution\Inventory\Models\Document;
@@ -23,8 +24,8 @@ use ESolution\Inventory\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Atomic, exact-cost operations for standard, untracked FIFO warehouse stock. A kit line in a transfer moves
- * its components (any costing method, tracked via the kit line meta) through PostingEngine::transferComponent().
+ * Atomic, exact-cost transfers and reversals for every stock item: any costing method and scope, batch and
+ * serial tracking, rack locations. Plain lines and kit components move through PostingEngine::transferSlice().
  */
 final class TransferReversalService
 {
@@ -42,7 +43,7 @@ final class TransferReversalService
 
     public function transfer(TransferData $data): Document
     {
-        $this->guard(transfer: true);
+        $this->guard();
         $this->validateKey($data->externalId);
         if ($data->lines === [] || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $data->trxDate)
             || date('Y-m-d', strtotime($data->trxDate)) !== $data->trxDate) {
@@ -58,21 +59,7 @@ final class TransferReversalService
             $data->sourceType,
             $data->sourceId,
         ));
-        $lines = [];
-        foreach ($data->lines as $input) {
-            $qty = $this->sixDecimals($input->qty);
-            $bonus = $this->sixDecimals($input->qtyBonus);
-            $discount = $this->sixDecimals($input->discountPerUnit);
-            if ($qty === null || Decimal::cmp($qty, 0) <= 0
-                || $bonus === null || Decimal::cmp($bonus, 0) !== 0 || ($input->meta !== [] && (! $this->kits->isKit($input->itemId) || array_keys($input->meta) !== ['components'])) || $input->unitCost !== null || $input->totalCost !== null
-                || $input->warehouseId === $data->targetWarehouseId || $input->transactionPrice !== null
-                || $discount === null || Decimal::cmp($discount, 0) !== 0) {
-                throw new \DomainException('Transfer requires positive six-decimal quantities, distinct warehouses, and no cost/bonus/metadata override.');
-            }
-            $lines[] = ['item_id' => $input->itemId, 'uom_id' => $input->uomId, 'warehouse_id' => $input->warehouseId,
-                'storage_location_id' => $input->storageLocationId, 'batch_id' => $input->batchId, 'serial_id' => $input->serialId,
-                'qty' => $qty, 'meta' => $input->meta];
-        }
+        $lines = array_map(fn(LineData $input): array => $this->transferLine($input, $data->targetWarehouseId), $data->lines);
 
         $itemIds = array_map(fn(LineData $line): int => $line->itemId, $data->lines);
         $lockIds = $this->kits->lockIds($itemIds);
@@ -103,6 +90,65 @@ final class TransferReversalService
         }, 3);
     }
 
+    /**
+     * Validate and normalise one transfer request line (stored in the document's `_transfer` meta). A plain line
+     * names its tracking in meta: `batches` [{batch_id, qty}] (or LineData batchId), `serial_ids` (or LineData
+     * serialId for one unit) and `target_storage_location_id`; the source rack is LineData storageLocationId.
+     * Within one warehouse the racks must differ. A kit line carries only meta `components`.
+     *
+     * @return array<string, mixed>
+     */
+    private function transferLine(LineData $input, int $targetWarehouseId): array
+    {
+        $qty = $this->sixDecimals($input->qty);
+        $bonus = $this->sixDecimals($input->qtyBonus);
+        $discount = $this->sixDecimals($input->discountPerUnit);
+        $isKit = $this->kits->isKit($input->itemId);
+        $meta = $input->meta;
+        $allowed = $isKit ? ['components'] : ['batches', 'serial_ids', 'target_storage_location_id'];
+        if ($qty === null || Decimal::cmp($qty, 0) <= 0
+            || $bonus === null || Decimal::cmp($bonus, 0) !== 0 || array_diff(array_keys($meta), $allowed) !== []
+            || $input->unitCost !== null || $input->totalCost !== null || $input->transactionPrice !== null
+            || $discount === null || Decimal::cmp($discount, 0) !== 0) {
+            throw new \DomainException('Transfer requires positive six-decimal quantities and no cost/bonus override; line meta accepts only ' . implode(', ', $allowed) . '.');
+        }
+        $int = fn($value) => $value === null ? null : filter_var($value, FILTER_VALIDATE_INT);
+        $target = $int($meta['target_storage_location_id'] ?? null);
+        $serials = $meta['serial_ids'] ?? ($input->serialId === null ? [] : [$input->serialId]);
+        $batches = $meta['batches'] ?? [];
+        if ($target === false || ! is_array($serials) || ! array_is_list($serials) || ! is_array($batches) || ! array_is_list($batches)
+            || ($input->serialId !== null && isset($meta['serial_ids'])) || ($input->batchId !== null && $batches !== [])
+            || ($serials !== [] && $batches !== [])) {
+            throw new \DomainException('Transfer line tracking: give serial_ids (or one serialId), or batches (or one batchId), and an integer target_storage_location_id.');
+        }
+        $serials = array_map($int, $serials);
+        if (in_array(false, $serials, true) || in_array(null, $serials, true) || count(array_unique($serials)) !== count($serials)) {
+            throw new \DomainException('Transfer line serial_ids must be distinct serial ids.');
+        }
+        $normalised = [];
+        foreach ($batches as $batch) {
+            $batchId = is_array($batch) ? $int($batch['batch_id'] ?? null) : false;
+            $batchQty = is_array($batch) && isset($batch['qty']) && (is_int($batch['qty']) || is_float($batch['qty']) || is_string($batch['qty']))
+                ? $this->sixDecimals($batch['qty']) : null;
+            if (! is_int($batchId) || array_diff(array_keys($batch), ['batch_id', 'qty']) !== [] || $batchQty === null || Decimal::cmp($batchQty, 0) <= 0
+                || isset($normalised[$batchId])) {
+                throw new \DomainException('Transfer line batches must be distinct {batch_id, qty} entries with positive quantities.');
+            }
+            $normalised[$batchId] = $batchQty;
+        }
+        if ($normalised !== [] && Decimal::cmp(Decimal::sum(array_values($normalised)), $qty) !== 0) {
+            throw new \DomainException('Transfer line batches must add up to the line quantity.');
+        }
+        if ($input->warehouseId === $targetWarehouseId && ($isKit || $input->storageLocationId === $target)) {
+            throw new \DomainException('Transfer requires a different target warehouse, or a different storage location within one warehouse.');
+        }
+
+        return ['item_id' => $input->itemId, 'uom_id' => $input->uomId, 'warehouse_id' => $input->warehouseId,
+            'storage_location_id' => $input->storageLocationId, 'target_storage_location_id' => $target,
+            'batch_id' => $input->batchId, 'batches' => array_map(fn(int $id, string $q): array => ['batch_id' => $id, 'qty' => $q], array_keys($normalised), $normalised),
+            'serial_ids' => $serials, 'qty' => $qty, 'meta' => $isKit ? $meta : []];
+    }
+
     /** Move the stock of a transfer whose request is stored in its `_transfer` meta (rows already locked). */
     private function executeTransfer(Document $document): Document
     {
@@ -110,61 +156,99 @@ final class TransferReversalService
         $targetWarehouseId = (int) $request['target_warehouse_id'];
         $lineNo = 1;
         foreach ($request['lines'] as $stored) {
-            $input = new LineData(
-                (int) $stored['item_id'],
-                (int) $stored['uom_id'],
-                (int) $stored['warehouse_id'],
-                (string) $stored['qty'],
-                $stored['storage_location_id'] ?? null,
-                batchId: $stored['batch_id'] ?? null,
-                serialId: $stored['serial_id'] ?? null,
-                meta: (array) $stored['meta'],
-            );
             $qty = (string) $stored['qty'];
-            if ($this->kits->isKit($input->itemId)) {
-                $lineNo = $this->transferKit($document, $input, $qty, $targetWarehouseId, $lineNo);
+            if ($this->kits->isKit((int) $stored['item_id'])) {
+                $lineNo = $this->transferKit($document, new LineData(
+                    (int) $stored['item_id'],
+                    (int) $stored['uom_id'],
+                    (int) $stored['warehouse_id'],
+                    $qty,
+                    $stored['storage_location_id'] ?? null,
+                    batchId: $stored['batch_id'] ?? null,
+                    serialId: null,
+                    meta: (array) $stored['meta'],
+                ), $qty, $targetWarehouseId, $lineNo);
 
                 continue;
             }
-            $out = $this->line($document, $input, $lineNo++);
-            $in = $this->line($document, new LineData($input->itemId, $input->uomId, $targetWarehouseId, $qty), $lineNo++);
-            $this->assertAvailable($out, $qty);
-            $remaining = $qty;
-            $layers = CostLayer::query()->where('item_id', $input->itemId)
-                ->where('scope_type', 'warehouse')->where('scope_id', $input->warehouseId)
-                ->where('remaining_qty', '>', 0)->orderBy('received_at')->orderBy('id')->lockForUpdate()->get();
-            foreach ($layers as $layer) {
-                if (Decimal::cmp($remaining, 0) <= 0) {
-                    break;
-                }
-                if ($layer->batch_id !== null || $layer->is_negative) {
-                    throw new \DomainException('Transfer requires untracked positive cost layers.');
-                }
-                $qty = Decimal::min($remaining, $layer->remaining_qty);
-                // The destination receives exactly the value consumed at the source.
-                $amount = $layer->sliceValue($qty);
-                $layer->remaining_qty = Decimal::sub($layer->remaining_qty, $qty);
-                $layer->save();
-                $target = CostLayer::create([
-                    'item_id' => $input->itemId, 'scope_type' => 'warehouse', 'scope_id' => $targetWarehouseId,
-                    'received_qty' => $qty, 'remaining_qty' => $qty, 'unit_cost' => Decimal::div($amount, $qty),
-                    'received_at' => $document->trx_date->toDateString(), 'source_document_id' => $document->id,
-                ]);
-                $this->entry($out, 'out', $qty, $layer->unit_cost, (int) $layer->id, amount: $amount, method: 'fifo');
-                $this->entry($in, 'in', $qty, $target->unit_cost, (int) $target->id, amount: $amount, method: 'fifo');
-                $remaining = Decimal::sub($remaining, $qty);
-            }
-            if (Decimal::cmp($remaining, 0) > 0) {
-                throw new \DomainException('Insufficient cost layers for transfer.');
-            }
+            [$lineNo] = $this->moveItem(
+                $document,
+                Item::query()->findOrFail($stored['item_id']),
+                (int) $stored['uom_id'],
+                $qty,
+                (int) $stored['warehouse_id'],
+                $stored['storage_location_id'] ?? null,
+                $targetWarehouseId,
+                $stored['target_storage_location_id'] ?? null,
+                ['batch_id' => $stored['batch_id'] ?? null, 'batches' => (array) ($stored['batches'] ?? []), 'serial_ids' => (array) ($stored['serial_ids'] ?? [])],
+                $lineNo,
+            );
         }
 
         return $this->finish($document);
     }
 
+    /**
+     * Move $qty of one item (a plain line or a kit component) as out/in line pairs through PostingEngine::transferSlice():
+     * one pair per batch (`batches`) or per serial (`serial_ids`, one per unit), else one pair (optionally `batch_id`).
+     *
+     * @param array{batch_id: ?int, batches: list<array{batch_id: int, qty: string}>, serial_ids: list<int>} $tracking
+     * @param array<string, mixed> $lineMeta merged into every created line's meta
+     * @return array{int, string} the next line number and the moved amount
+     */
+    private function moveItem(Document $document, Item $item, int $uomId, string $qty, int $sourceWarehouseId, ?int $sourceLocationId, int $targetWarehouseId, ?int $targetLocationId, array $tracking, int $lineNo, array $lineMeta = []): array
+    {
+        if (! $item->is_active || $item->item_type !== 'stock') {
+            throw new \DomainException("Item {$item->getKey()}: transfer requires an active stock item.");
+        }
+        foreach ([[$sourceWarehouseId, $sourceLocationId], [$targetWarehouseId, $targetLocationId]] as [$warehouseId, $locationId]) {
+            if (! DB::table('inv_organizations')->where('id', $warehouseId)->where('type', 'warehouse')->where('is_active', true)->exists()) {
+                throw new \DomainException('An active warehouse is required.');
+            }
+            if ($locationId !== null && ! DB::table('inv_storage_locations')->where('id', $locationId)->where('organization_id', $warehouseId)->exists()) {
+                throw new \DomainException("Item {$item->getKey()}: storage location {$locationId} does not belong to warehouse {$warehouseId}.");
+            }
+        }
+        // Reservations and locks count as for any outbound movement from the source warehouse.
+        if (Decimal::cmp($this->availability->forItem((int) $item->getKey(), $sourceWarehouseId)->availableQty(), $item->toBaseQty($qty, $uomId)) < 0) {
+            throw new \DomainException('Insufficient available stock for transfer or reversal.');
+        }
+        $batchIds = array_values(array_filter([$tracking['batch_id'], ...array_column($tracking['batches'], 'batch_id')], fn($id): bool => $id !== null));
+        if (Serial::query()->whereIn('id', $tracking['serial_ids'])->where('item_id', $item->getKey())->count() !== count($tracking['serial_ids'])
+            || Batch::query()->whereIn('id', $batchIds)->where('item_id', $item->getKey())->count() !== count(array_unique($batchIds))) {
+            throw new \DomainException("Item {$item->getKey()}: unknown serial or batch for this item.");
+        }
+        $this->engine->lockSerials($tracking['serial_ids']);
+        $slices = $tracking['batches'] !== []
+            ? array_map(fn(array $batch): array => ['qty' => (string) $batch['qty'], 'batch_id' => (int) $batch['batch_id'], 'serial_id' => null], $tracking['batches'])
+            : KitService::componentSlices((int) $item->getKey(), $qty, '0', ['batch_id' => $tracking['batch_id'], 'serial_ids' => $tracking['serial_ids']]);
+        $total = '0';
+        foreach ($slices as $slice) {
+            [$out, $in, $amount] = $this->engine->transferSlice($document, new LineData(
+                (int) $item->getKey(),
+                $uomId,
+                $sourceWarehouseId,
+                $slice['qty'],
+                $sourceLocationId,
+                batchId: $slice['batch_id'],
+                serialId: $slice['serial_id'],
+            ), $targetWarehouseId, $targetLocationId, $lineNo);
+            $lineNo += 2;
+            if ($lineMeta !== []) {
+                foreach ([$out, $in] as $line) {
+                    $line->meta = array_merge($line->meta ?? [], $lineMeta);
+                    $line->save();
+                }
+            }
+            $total = Decimal::add($total, $amount);
+        }
+
+        return [$lineNo, $total];
+    }
+
     public function reverse(ReversalRequest $request): Document
     {
-        $this->guard(transfer: false);
+        $this->guard();
         if (trim($request->reason) === '') {
             throw new \DomainException('Reversal requires a reason.');
         }
@@ -256,7 +340,7 @@ final class TransferReversalService
                 $oldLine->qty_bonus ?? 0,
                 batchId: $oldLine->batch_id,
                 serialId: $oldLine->serial_id,
-            ), (int) $oldLine->line_no, reversal: true);
+            ), (int) $oldLine->line_no);
             if ($meta !== []) {
                 $line->forceFill(['meta' => $meta])->save();
             }
@@ -427,22 +511,9 @@ final class TransferReversalService
         if (! $kit->is_active || $input->storageLocationId !== null || $input->batchId !== null || $input->serialId !== null) {
             throw new \DomainException('A kit transfer line needs an active kit at warehouse level, without batch or serial on the kit line.');
         }
-        foreach ([$input->warehouseId, $targetWarehouseId] as $warehouseId) {
-            if (! DB::table('inv_organizations')->where('id', $warehouseId)->where('type', 'warehouse')->where('is_active', true)->exists()) {
-                throw new \DomainException('An active warehouse is required.');
-            }
-        }
         $kitBaseQty = $kit->toBaseQty($kitQty, $input->uomId);
         $components = $this->kits->components((int) $kit->getKey());
         $tracking = $this->kits->componentTracking((int) $kit->getKey(), $input->meta, $components, 'transfer');
-        foreach ($tracking as $itemId => $options) {
-            foreach (['source_location_id' => $input->warehouseId, 'target_location_id' => $targetWarehouseId] as $key => $warehouseId) {
-                if ($options[$key] !== null && ! DB::table('inv_storage_locations')->where('id', $options[$key])->where('organization_id', $warehouseId)->exists()) {
-                    throw new \DomainException("Kit component {$itemId}: storage location {$options[$key]} does not belong to warehouse {$warehouseId}.");
-                }
-            }
-        }
-        $this->engine->lockSerials(array_merge([], ...array_column($tracking, 'serial_ids')));
         $parent = DocumentLine::create([
             'document_id' => $document->id, 'line_no' => $lineNo, 'item_id' => $input->itemId, 'uom_id' => $input->uomId,
             'warehouse_id' => $input->warehouseId, 'qty' => $kitQty, 'qty_bonus' => 0, 'meta' => $input->meta === [] ? null : $input->meta,
@@ -451,29 +522,21 @@ final class TransferReversalService
         $total = '0';
         foreach ($components as $component) {
             $item = $component['item'];
-            $qty = $this->kits->componentQty($component['per_kit'], $kitBaseQty);
-            // Reservations and locks on a component count as for a plain transfer of that item.
-            if (Decimal::cmp($this->availability->forItem((int) $item->getKey(), $input->warehouseId)->availableQty(), $qty) < 0) {
-                throw new \DomainException('Insufficient available stock for transfer or reversal.');
-            }
             $options = $tracking[(int) $item->getKey()] ?? null;
-            foreach (KitService::componentSlices((int) $item->getKey(), $qty, '0', $options) as $slice) {
-                [$out, $in, $amount] = $this->engine->transferComponent($document, new LineData(
-                    (int) $item->getKey(),
-                    (int) $item->base_uom_id,
-                    $input->warehouseId,
-                    $slice['qty'],
-                    $options['source_location_id'] ?? null,
-                    batchId: $slice['batch_id'],
-                    serialId: $slice['serial_id'],
-                ), $targetWarehouseId, $options['target_location_id'] ?? null, $lineNo);
-                $lineNo += 2;
-                foreach ([$out, $in] as $line) {
-                    $line->meta = array_merge($line->meta ?? [], ['_kit' => $kitMeta + ['qty_per_kit' => $component['per_kit']]]);
-                    $line->save();
-                }
-                $total = Decimal::add($total, $amount);
-            }
+            [$lineNo, $amount] = $this->moveItem(
+                $document,
+                $item,
+                (int) $item->base_uom_id,
+                $this->kits->componentQty($component['per_kit'], $kitBaseQty),
+                $input->warehouseId,
+                $options['source_location_id'] ?? null,
+                $targetWarehouseId,
+                $options['target_location_id'] ?? null,
+                ['batch_id' => $options['batch_id'] ?? null, 'batches' => [], 'serial_ids' => $options['serial_ids'] ?? []],
+                $lineNo,
+                ['_kit' => $kitMeta + ['qty_per_kit' => $component['per_kit']]],
+            );
+            $total = Decimal::add($total, $amount);
         }
         $parent->meta = array_merge($parent->meta ?? [], ['_kit_cost' => $total]);
         $parent->save();
@@ -481,12 +544,10 @@ final class TransferReversalService
         return $lineNo;
     }
 
-    private function guard(bool $transfer): void
+    private function guard(): void
     {
-        // Reversal restores the original layers, so it works at any costing scope; transfer creates warehouse layers.
-        if (! config('inventory.policies.posting.enabled', true)
-            || ($transfer && config('inventory.costing.scope') !== 'warehouse')) {
-            throw new \DomainException('Standard transfer/reversal requires warehouse costing and enabled posting.');
+        if (! config('inventory.policies.posting.enabled', true)) {
+            throw new \DomainException('Standard transfer/reversal requires enabled posting.');
         }
     }
 
@@ -521,14 +582,10 @@ final class TransferReversalService
     }
 
     /** A reversal line mirrors an already-validated original line (any costing method, UOM, location or tracking). */
-    private function line(Document $document, LineData $data, int $number, bool $reversal = false): DocumentLine
+    private function line(Document $document, LineData $data, int $number): DocumentLine
     {
-        $item = Item::query()->findOrFail($data->itemId);
-        if ($reversal ? $item->item_type !== 'stock' : ! $item->is_active || $item->item_type !== 'stock' || $item->trackingPolicy() !== []
-            || app(CostingMethodResolver::class)->resolve($item) !== 'fifo'
-            || (int) $item->base_uom_id !== $data->uomId || $data->storageLocationId !== null
-            || $data->batchId !== null || $data->serialId !== null) {
-            throw new \DomainException('Operation supports active, untracked FIFO stock in base UOM at warehouse scope only.');
+        if (Item::query()->whereKey($data->itemId)->value('item_type') !== 'stock') {
+            throw new \DomainException('Only stock lines can be reversed.');
         }
         if (! DB::table('inv_organizations')->where('id', $data->warehouseId)->where('type', 'warehouse')->where('is_active', true)->exists()) {
             throw new \DomainException('An active warehouse is required.');

@@ -225,7 +225,11 @@ final class PostingEngine
         Item::query()->whereIn('id', $document->lines()->select('item_id'))
             ->orderBy('id')->lockForUpdate()->get();
         $this->locks->lockWarehouses(DocumentLine::query()->where('document_id', $document->getKey())->pluck('warehouse_id')->all());
-        $this->lockSerials(DocumentLine::query()->where('document_id', $document->getKey())->pluck('serial_id')->all());
+        $documentLines = DocumentLine::query()->where('document_id', $document->getKey())->get();
+        // A serial count also moves the counted serials and the ones in stock at its location: lock them all at once.
+        $countSerials = $isCount ? $documentLines->filter(fn(DocumentLine $line): bool => isset($line->meta['serial_ids']))
+            ->flatMap(fn(DocumentLine $line) => [...(array) $line->meta['serial_ids'], ...$this->serialsInStock($line)])->all() : [];
+        $this->lockSerials([...$documentLines->pluck('serial_id')->all(), ...$countSerials]);
         $hasOwnershipNeutralReceipt = false;
         $hasOwnedReceipt = false;
         foreach (DocumentLine::query()->where('document_id', $document->getKey())->orderBy('line_no')->get() as $line) {
@@ -237,6 +241,11 @@ final class PostingEngine
             if ($isCount) {
                 if ($movementPolicy !== null) {
                     throw new \DomainException('Stock count does not support custom movement policies.');
+                }
+                if (isset($line->meta['serial_ids'])) {
+                    array_push($stockLines, ...$this->countSerials($document, $line, $costing));
+
+                    continue;
                 }
                 $lineDirection = $this->prepareStockCount($line);
             }
@@ -409,14 +418,19 @@ final class PostingEngine
 
         // A kit line counts its components; a batch-tracked kit component is counted per batch.
         $countedBatch = $kitComponent && $data->batchId !== null;
+        // A serial count lists the counted serials in meta `serial_ids` (directly or for a kit component).
+        $countedSerials = $isCount && array_key_exists('serial_ids', $data->meta);
+        if ($countedSerials) {
+            $this->assertCountedSerials($item, $data->meta['serial_ids'], $qty, $lineNo);
+        }
         if ($isCount && (! in_array($item->item_type, ['stock', 'kit'], true)
-            || (! $countedBatch && ($item->trackingPolicy() !== [] || $data->batchId !== null))
+            || (! $countedBatch && (($item->trackingPolicy() !== [] && ! $countedSerials) || $data->batchId !== null))
             || $data->serialId !== null || Decimal::cmp($qtyBonus, 0) !== 0
             || (int) $item->base_uom_id !== $data->uomId || $data->transactionPrice !== null)) {
             throw new \DomainException('Stock count requires untracked stock in base UOM without bonus or transaction pricing.');
         }
         $meta = $data->meta;
-        if (isset($meta['_inventory_pricing']) || isset($meta['_stock_count']) || isset($meta['_kit']) || isset($meta['_kit_cost']) || isset($meta['_total_cost']) || isset($meta['_serial'])) {
+        if (isset($meta['_inventory_pricing']) || isset($meta['_stock_count']) || isset($meta['_kit']) || isset($meta['_kit_cost']) || isset($meta['_total_cost']) || isset($meta['_serial']) || isset($meta['_serial_count'])) {
             throw new \DomainException('Reserved inventory metadata cannot be supplied by callers.');
         }
         $unitCost = $data->unitCost === null ? null : $this->decimalInput($data->unitCost, 'Unit cost must be finite and non-negative.');
@@ -513,6 +527,18 @@ final class PostingEngine
         $line->save();
 
         return $line;
+    }
+
+    /** Counted serials of a serial count line: distinct ids of serials of this item, one per counted unit. */
+    private function assertCountedSerials(Item $item, mixed $serialIds, string $qty, int $lineNo): void
+    {
+        $ids = is_array($serialIds) && array_is_list($serialIds) ? array_map(fn($id) => filter_var($id, FILTER_VALIDATE_INT), $serialIds) : [false];
+        if (in_array(false, $ids, true) || count(array_unique($ids)) !== count($ids) || Decimal::cmp($qty, count($ids)) !== 0) {
+            throw new \DomainException("Line {$lineNo}: a serial count lists one distinct serial id per counted unit in meta serial_ids.");
+        }
+        if (Serial::query()->whereIn('id', $ids)->where('item_id', $item->getKey())->count() !== count($ids)) {
+            throw new \DomainException("Line {$lineNo}: counted serial_ids contain an unknown serial or one of another item.");
+        }
     }
 
     /** Caller input to a 6-decimal string; non-numeric, NaN, INF and scientific notation fail with $error. */
@@ -614,9 +640,6 @@ final class PostingEngine
             foreach ($components as $index => $component) {
                 $itemId = (int) $component['item']->getKey();
                 if ($isCount) {
-                    if (($tracking[$itemId]['serial_ids'] ?? []) !== []) {
-                        throw new \DomainException("Kit component {$itemId} is serial-tracked and cannot be stock-counted through a kit; count it by serial.");
-                    }
                     $key = $itemId . ':' . $parent->warehouse_id;
                     if (isset($counted[$key])) {
                         throw new \DomainException("Stock count is ambiguous: item {$itemId} is counted both directly and through kit {$kit->getKey()} (or by two kits); count it one way.");
@@ -624,6 +647,25 @@ final class PostingEngine
                     $counted[$key] = true;
                 }
                 $qty = $this->kits->componentQty($component['per_kit'], $kitQty);
+                if ($isCount && ($tracking[$itemId]['serial_ids'] ?? []) !== []) {
+                    // A serial component is counted by its serials (one count line), like a direct serial count.
+                    $line = $this->createAndValidateLine($document, new LineData(
+                        $itemId,
+                        (int) $component['item']->base_uom_id,
+                        (int) $parent->warehouse_id,
+                        Decimal::add($qty, $tracking[$itemId]['loose_qty'] ?? 0),
+                        $parent->storage_location_id === null ? null : (int) $parent->storage_location_id,
+                        meta: ['serial_ids' => $tracking[$itemId]['serial_ids']],
+                    ), $nextLineNo++, $direction, kitComponent: true);
+                    $line->meta = array_merge($line->meta ?? [], ['_kit' => [
+                        'parent_line_no' => (int) $parent->line_no,
+                        'kit_item_id' => (int) $kit->getKey(),
+                        'qty_per_kit' => $component['per_kit'],
+                    ]]);
+                    $line->save();
+
+                    continue;
+                }
                 // add_to_loose count: counted kits x qty per kit plus the component's separately counted loose units.
                 $slices = KitService::componentSlices(
                     $itemId,
@@ -656,13 +698,22 @@ final class PostingEngine
     }
 
     /**
-     * @internal Moves one kit component inside an open warehouse_transfer document: issue at the source with the
-     * component's own costing, then receive exactly the issued amount at the target (totalCost path).
+     * @internal Moves one slice (an item, optionally one batch or one serial) inside an open warehouse_transfer
+     * document: issue at the source with the item's own costing (FIFO/FEFO layers, Moving or Weighted Average,
+     * batch or period basis) and tracking validation, then receive at the target one layer per issued source
+     * layer at exactly the issued amount, keeping the batch. The serial row moves with it.
      *
      * @return array{DocumentLine, DocumentLine, string} out line, in line, moved amount
      */
-    public function transferComponent(Document $document, LineData $out, int $targetWarehouseId, ?int $targetLocationId, int $lineNo): array
+    public function transferSlice(Document $document, LineData $out, int $targetWarehouseId, ?int $targetLocationId, int $lineNo): array
     {
+        foreach ([[$out->warehouseId, $out->storageLocationId], [$targetWarehouseId, $targetLocationId]] as [$warehouseId, $locationId]) {
+            [$scopeType, $scopeId] = $this->depth->costingScope($warehouseId, $locationId);
+            if (CostLayer::query()->where('item_id', $out->itemId)->where('scope_type', $scopeType)->where('scope_id', $scopeId)
+                ->where('remaining_qty', '<', 0)->exists()) {
+                throw new \DomainException('Settle negative cost layers before transfer or reversal.');
+            }
+        }
         $outLine = $this->createAndValidateLine($document, $out, $lineNo, 'out', kitComponent: true);
         if ($this->movementPolicies->resolve($outLine) !== null) {
             throw new \DomainException('Custom movement policies are not supported by standard transfer/reversal.');
@@ -670,7 +721,12 @@ final class PostingEngine
         $this->locks->assertMovementAllowed($outLine, 'out', (string) $document->document_type, Decimal::of($outLine->qty));
         $this->issue($outLine, true);
         $this->moveSerial($outLine, 'out');
-        $amount = Decimal::sum(StockLedger::query()->where('document_line_id', $outLine->getKey())->pluck('amount'));
+        $issued = StockLedger::query()->where('document_line_id', $outLine->getKey())->orderBy('id')->get();
+        // A transfer never books negative stock, even where the negative-stock policy allows it for issues.
+        if (CostLayer::query()->whereIn('id', $issued->pluck('cost_layer_id'))->where('is_negative', true)->exists()) {
+            throw new \DomainException('Insufficient stock for transfer.');
+        }
+        $amount = Decimal::sum($issued->pluck('amount'));
         $inLine = $this->createAndValidateLine($document, new LineData(
             $out->itemId,
             $out->uomId,
@@ -682,7 +738,9 @@ final class PostingEngine
             totalCost: $amount,
         ), $lineNo + 1, 'in', kitComponent: true);
         $this->locks->assertMovementAllowed($inLine, 'in', (string) $document->document_type, Decimal::of($inLine->qty));
-        $this->receive($inLine, true);
+        foreach ($issued as $part) {
+            $this->receiveLayer($inLine, Decimal::of($part->qty), '0', Decimal::of($part->amount));
+        }
         $this->moveSerial($inLine, 'in');
 
         return [$outLine, $inLine, $amount];
@@ -839,6 +897,68 @@ final class PostingEngine
         return [$quantity, $value];
     }
 
+    /** @return list<int> ids of the line item's serials in stock at the line's warehouse (and rack, when given) */
+    private function serialsInStock(DocumentLine $line): array
+    {
+        return Serial::query()->where('item_id', $line->item_id)->where('status', 'in_stock')->where('warehouse_id', $line->warehouse_id)
+            ->when($line->storage_location_id !== null, fn(Builder $query) => $query->where('storage_location_id', $line->storage_location_id))
+            ->orderBy('id')->pluck('id')->map(fn($id): int => (int) $id)->all();
+    }
+
+    /**
+     * Serial count: compare the counted serials with those in stock at the line's location (rows already locked).
+     * A missing serial is issued as count loss from where it is recorded; a counted serial that is known but not
+     * in stock (e.g. issued earlier) is received as found at the line's unit cost, else the pool average. A counted
+     * serial in stock elsewhere is rejected (transfer it instead). The count line itself books nothing.
+     *
+     * @return list<DocumentLine> the loss and found lines
+     */
+    private function countSerials(Document $document, DocumentLine $line, bool $costing): array
+    {
+        $counted = array_map('intval', (array) $line->meta['serial_ids']);
+        sort($counted);
+        $item = Item::query()->findOrFail($line->item_id);
+        $this->assertCountedSerials($item, $counted, Decimal::of(count($counted)), (int) $line->line_no);
+        $inStock = $this->serialsInStock($line);
+        $missing = array_values(array_diff($inStock, $counted));
+        $found = array_values(array_diff($counted, $inStock));
+        foreach (Serial::query()->whereIn('id', $found)->where('status', 'in_stock')->get() as $serial) {
+            throw new \DomainException("Line {$line->line_no}: serial {$serial->serial_no} is in stock elsewhere (warehouse {$serial->warehouse_id}); transfer it instead of counting it here.");
+        }
+        $unitCost = $line->unit_cost;
+        if ($found !== [] && $unitCost === null) {
+            [$qty, $value] = $this->balance($line);
+            if (Decimal::cmp($qty, 0) <= 0) {
+                throw new \DomainException('Stock count gain without an existing balance requires unitCost.');
+            }
+            $unitCost = Decimal::div($value, $qty);
+        }
+        $difference = Decimal::sub(count($counted), count($inStock));
+        $line->forceFill(['qty' => Decimal::abs($difference), 'meta' => array_merge((array) $line->meta, ['_stock_count' => [
+            'counted_qty' => Decimal::of(count($counted)), 'system_qty' => Decimal::of(count($inStock)), 'difference' => $difference,
+            'missing_serial_ids' => $missing, 'found_serial_ids' => $found,
+        ]])])->save();
+        $lineNo = (int) DocumentLine::query()->where('document_id', $document->getKey())->max('line_no');
+        $moved = [];
+        foreach ([...array_map(fn(int $id): array => [$id, 'out'], $missing), ...array_map(fn(int $id): array => [$id, 'in'], $found)] as [$serialId, $direction]) {
+            $serial = Serial::query()->findOrFail($serialId);
+            $child = DocumentLine::create([
+                'document_id' => $document->getKey(), 'line_no' => ++$lineNo, 'item_id' => $line->item_id, 'uom_id' => $item->base_uom_id,
+                'warehouse_id' => $line->warehouse_id,
+                // A missing serial leaves from the rack it is recorded at; a found one is booked at the counted location.
+                'storage_location_id' => $direction === 'out' ? $serial->storage_location_id : $line->storage_location_id,
+                'qty' => '1.000000', 'qty_bonus' => '0.000000', 'unit_cost' => $direction === 'in' ? $unitCost : null, 'serial_id' => $serialId,
+                'meta' => ['_serial_count' => ['parent_line_no' => (int) $line->line_no]],
+            ]);
+            $this->locks->assertMovementAllowed($child, $direction, (string) $document->document_type, '1.000000');
+            $direction === 'in' ? $this->receive($child, $costing) : $this->issue($child, $costing);
+            $this->moveSerial($child, $direction);
+            $moved[] = $child;
+        }
+
+        return $moved;
+    }
+
     private function prepareStockCount(DocumentLine $line): string
     {
         [$systemQty] = $line->batch_id === null ? $this->balance($line, true) : [$this->batchQty($line)];
@@ -863,10 +983,6 @@ final class PostingEngine
 
     private function receive(DocumentLine $line, bool $costing): void
     {
-        [$scopeType, $scopeId] = $this->depth->costingScope(
-            (int) $line->warehouse_id,
-            $line->storage_location_id === null ? null : (int) $line->storage_location_id,
-        );
         $item = Item::query()->findOrFail($line->item_id);
         // Ledger and layers are kept in base UOM; the purchase amount is UOM-independent.
         $quantity = $item->toBaseQty(Decimal::add($line->qty, $line->qty_bonus ?? 0), (int) $line->uom_id);
@@ -875,6 +991,17 @@ final class PostingEngine
             : (isset($line->meta['_total_cost']) ? Decimal::of($line->meta['_total_cost']) : Decimal::mul($line->qty, $line->unit_cost ?? 0));
         $blendedUnitCost = $costing ? Decimal::div($purchaseAmount, $quantity) : Decimal::of(0);
 
+        $this->receiveLayer($line, $quantity, $bonusQuantity, $purchaseAmount, $blendedUnitCost);
+    }
+
+    /** One receipt layer of $quantity (base UOM) booked at exactly $amount; the 6-decimal unit cost is informational. */
+    private function receiveLayer(DocumentLine $line, string $quantity, string $bonusQuantity, string $amount, ?string $unitCost = null): void
+    {
+        [$scopeType, $scopeId] = $this->depth->costingScope(
+            (int) $line->warehouse_id,
+            $line->storage_location_id === null ? null : (int) $line->storage_location_id,
+        );
+        $unitCost ??= Decimal::cmp($quantity, 0) > 0 ? Decimal::div($amount, $quantity) : '0';
         if ($this->usesAverageCost($line)) {
             [$currentQty, $currentValue] = $this->balance($line);
             if (Decimal::cmp($currentQty, 0) < 0 || Decimal::cmp($currentValue, 0) < 0) {
@@ -887,7 +1014,7 @@ final class PostingEngine
             'scope_id' => $scopeId,
             'received_qty' => $quantity,
             'remaining_qty' => $quantity,
-            'unit_cost' => $blendedUnitCost,
+            'unit_cost' => $unitCost,
             'received_at' => Document::query()->findOrFail($line->document_id)->trx_date,
             'source_document_id' => $line->document_id,
             'batch_id' => $line->batch_id,
@@ -895,8 +1022,7 @@ final class PostingEngine
 
         $this->settleNegativeLayers($layer);
 
-        // The ledger keeps the exact purchase amount; the 6-decimal blended unit cost is informational.
-        $this->appendLedger($line, 'in', $quantity, $blendedUnitCost, $layer->getKey(), $bonusQuantity, $purchaseAmount);
+        $this->appendLedger($line, 'in', $quantity, $unitCost, $layer->getKey(), $bonusQuantity, $amount);
     }
 
     private function settleNegativeLayers(CostLayer $receiptLayer): void
