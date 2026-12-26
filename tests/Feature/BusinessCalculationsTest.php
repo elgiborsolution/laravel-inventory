@@ -138,6 +138,24 @@ it('maps supplier refund and gain using verified caller-owned mapping keys', fun
     ]);
 });
 
+it('rounds supplier return refund and cost to the accounting scale so the journal balances', function (): void {
+    $gateway = new FakeAccountingJournalGateway();
+    app()->instance(AccountingBridge::class, new ExternalAccountingBridge($gateway, app(ServiceCodeResolver::class), app(MappingKeyGuard::class)));
+    config(['inventory.accounting.document_mapping_keys.supplier_return' => [
+        'payable_debit' => 'purchase_return_ap_d', 'inventory_credit' => 'purchase_return_inventory_k',
+        'gain_credit' => 'purchase_return_gain_k', 'loss_debit' => 'purchase_return_loss_d',
+    ]]);
+    // Average cost 10000.505: unrounded lines 12000 / 10000.505 / 1999.495 round to 12000.00 vs 10000.51 + 1999.50.
+    businessPost('purchase', 'P1', 2, 10000.50);
+    businessPost('purchase', 'P2', 2, 10000.51);
+    businessPost('supplier_return', 'R1', 1, price: 12000);
+    expect($gateway->posts[2]['payload']['items'])->toBe([
+        ['mapping_key' => 'purchase_return_ap_d', 'amount' => '12000.000000'],
+        ['mapping_key' => 'purchase_return_inventory_k', 'amount' => '10000.510000'],
+        ['mapping_key' => 'purchase_return_gain_k', 'amount' => '1999.490000'],
+    ]);
+});
+
 it('requires explicit adjustment journal mappings and rolls back on missing roles', function (): void {
     businessPost('purchase', 'P1', 10, 40000);
     $gateway = new FakeAccountingJournalGateway();

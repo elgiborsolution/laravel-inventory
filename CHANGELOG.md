@@ -9,13 +9,22 @@ All notable changes to this project are documented here. The format follows
 - `AGENTS.md` (with `CLAUDE.md` pointing to it) and `llms.txt`: install, publish tags, facade API, config
   keys, events, money/quantity rules and the accounting and approval bridge contracts.
 
+### Fixed
+- Supplier/purchase returns with a refund above book cost could fail to post their journal with
+  "Journal is not balanced" (off by 0.01): accounting rounds each line to its money scale, and the
+  gain line was the unrounded difference. Refund and book cost are now rounded to
+  `accounting.money.scale` (default 2) before the gain/loss is computed, so the gain/loss line absorbs
+  the remainder. Affected documents stuck with `accounting_error` can be re-synced with
+  `inventory:accounting:sync` after upgrading.
+- Facade `@method` tags for `release`/`consume` now use the real parameter names (named arguments).
+
 ### Fixed (documentation)
 - Removed stale release status. `docs/ECOSYSTEM_RELEASE.md` said "NOT release-ready" and the README called
   the package an unreleased baseline; Core has been released since 3.1.0 and `composer release:preflight`
   passes. `IMPLEMENTATION_TODO.md` is kept (it is the preflight input) with a corrected status header and
   without local Windows paths; the same paths were removed from `docs/architecture/GOVERNANCE.md`.
   `docs/RELEASE_NOTES.md` now points to this CHANGELOG for 3.1.0 and later.
-- No code, config or publish-tag change. The package registers no routes, so no `permissions` config key
+- No config or publish-tag change. The package registers no routes, so no `permissions` config key
   is added; `inventory-config` already exists.
 
 ## [4.3.1] - 2026-12-26
