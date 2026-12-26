@@ -317,11 +317,14 @@ additionalJournalLines: [
 - **Count serials (since 4.3.0):** a `stock_count`/`stock_opname` line for a
   serial-tracked item lists the counted serials in meta `serial_ids`, one per counted
   unit (`qty` = number of serials), at the line's warehouse or rack. At posting, the
-  serials in stock there but not counted are issued as count loss. A counted serial that
-  is known but not in stock (e.g. issued earlier) is received as found, at the line's
-  `unitCost` or else the pool average. An unknown serial, one of another item, or one in
-  stock elsewhere (transfer it instead) is rejected. `_stock_count` records
-  `missing_serial_ids` and `found_serial_ids`.
+  serials in stock there but not counted are issued as count loss and get status `lost`.
+  Only a `lost` serial counted again is received as found, at the line's `unitCost` or
+  else the pool average. A sold, issued or reversed-away serial, an unknown serial, one
+  of another item, or one in stock elsewhere (transfer it instead) is rejected. A rack
+  count is refused while serials of the item have no rack in that warehouse; count them
+  at warehouse level, which covers every rack. `_stock_count` records
+  `missing_serial_ids` and `found_serial_ids`. The 4.3.0 migration marks existing
+  `issued` serials whose last movement was a count loss `lost`.
 
   ```php
   new LineData($itemId, $baseUomId, $warehouseId, 2, $rackId, meta: ['serial_ids' => [11, 14]]);

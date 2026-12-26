@@ -42,8 +42,9 @@ $reversal = Inventory::reverse(new ReversalRequest(
     certificates per policy), and arrives as the same batch.
   - Serial: meta `serial_ids` (or `serialId` for one unit), one per unit. Each serial must
     be in stock at the source location, and its row moves to the target.
-  - Shortages, unknown serials or batches, and negative layers at either end are rejected.
-    A transfer never books negative stock.
+  - Shortages, unknown serials or batches, and negative layers at the source are rejected.
+    A transfer never books negative stock. At the destination, arriving stock settles
+    negative layers exactly as a receipt does (same cost adjustment, exact value carried).
   - A kit line moves its components through the same path. Tracked and rack components
     come from the kit line meta `components` (see README Bundle/Kit).
 - Reversal: any costing method (FIFO/FEFO, Moving Average, Weighted Average), any

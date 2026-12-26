@@ -205,7 +205,8 @@ it('transfers between racks under rack costing scope with moving average', funct
 
 it('counts serials directly: missing serials are a count loss, known ones found are received, others rejected', function (): void {
     allSerials(1, 2, 3, 4, 5);
-    allPost('goods_issue', [new LineData(1, 1, 1, 1, 10, serialId: 4)], 'GI-4');
+    // Serial 4 was lost in an earlier count (counted 1, 2, 3, 5 at rack 10), so it may be found again.
+    allPost('stock_count', [new LineData(1, 1, 1, 4, 10, meta: ['serial_ids' => [1, 2, 3, 5]])], 'COUNT-LOSE-4', '2026-09-01');
     allTransfer([new LineData(1, 1, 1, 1, 10, serialId: 5, meta: ['target_storage_location_id' => 20])], 'TR-5');
     Serial::create(['id' => 6, 'item_id' => 3, 'serial_no' => 'OTHER-ITEM', 'status' => 'in_stock']);
     $count = fn(array $serials, string $key) => allPost('stock_count', [new LineData(1, 1, 1, count($serials), 10, unitCost: 7, meta: ['serial_ids' => $serials])], $key, '2026-09-05');
@@ -215,13 +216,13 @@ it('counts serials directly: missing serials are a count loss, known ones found 
         ->and(fn() => $count([1, 5], 'COUNT-ELSEWHERE'))->toThrow(DomainException::class, 'in stock')
         ->and(fn() => allPost('stock_count', [new LineData(1, 1, 1, 3, 10, meta: ['serial_ids' => [1]])], 'COUNT-QTY'))->toThrow(DomainException::class, 'serial');
 
-    // In stock at rack 10: 1, 2, 3. Counted 1 and 4 (issued earlier): 2 and 3 are lost, 4 is found.
+    // In stock at rack 10: 1, 2, 3. Counted 1 and 4 (lost earlier): 2 and 3 are lost, 4 is found.
     $document = $count([1, 4], 'COUNT-SN');
     $line = DocumentLine::query()->where('document_id', $document->id)->where('line_no', 1)->sole();
 
     expect($line->meta['_stock_count'])->toEqual(['counted_qty' => '2.000000', 'system_qty' => '3.000000', 'difference' => '-1.000000', 'missing_serial_ids' => [2, 3], 'found_serial_ids' => [4]])
-        ->and(allSerialState(2)['status'])->toBe('issued')
-        ->and(allSerialState(3)['status'])->toBe('issued')
+        ->and(allSerialState(2)['status'])->toBe('lost')
+        ->and(allSerialState(3)['status'])->toBe('lost')
         ->and(allSerialState(4))->toBe(['status' => 'in_stock', 'warehouse_id' => 1, 'storage_location_id' => 10])
         ->and(allSerialState(1))->toBe(['status' => 'in_stock', 'warehouse_id' => 1, 'storage_location_id' => 10])
         ->and(allBalance(1, 1, 10)[0])->toBe('2.000000');
@@ -243,6 +244,69 @@ it('counts a kit with serial-tracked components by their counted serials', funct
 
     expect($component(1)->meta['_stock_count'])->toEqual(['counted_qty' => '2.000000', 'system_qty' => '3.000000', 'difference' => '-1.000000', 'missing_serial_ids' => [3], 'found_serial_ids' => []])
         ->and($component(3)->meta['_stock_count']['difference'])->toBe('-1.000000')
-        ->and(allSerialState(3)['status'])->toBe('issued')
+        ->and(allSerialState(3)['status'])->toBe('lost')
         ->and(allSerialState(1)['status'])->toBe('in_stock');
+});
+
+it('does not resurrect a sold or reversed serial in a count; only a serial lost in a count can be found', function (): void {
+    allSerials(1, 2, 3);
+    allPost('goods_issue', [new LineData(1, 1, 1, 1, 10, serialId: 1)], 'GI-SOLD');
+    $receipt = Document::query()->where('external_id', 'GR-SN-3')->sole();
+    allReverse($receipt);
+    $count = fn(array $serials, string $key) => allPost('stock_count', [new LineData(1, 1, 1, count($serials), 10, unitCost: 7, meta: ['serial_ids' => $serials])], $key, '2026-09-05');
+
+    expect(fn() => $count([1, 2], 'COUNT-SOLD'))->toThrow(DomainException::class, 'not lost in a stock count')
+        ->and(fn() => $count([2, 3], 'COUNT-REVERSED'))->toThrow(DomainException::class, 'not lost in a stock count')
+        ->and(allSerialState(1)['status'])->toBe('issued');
+
+    // Lost in one count, found in the next; reversing nothing else is needed for the states to line up.
+    $count([], 'COUNT-LOSE-2');
+    expect(allSerialState(2)['status'])->toBe('lost');
+    $count([2], 'COUNT-FIND-2');
+    expect(allSerialState(2))->toBe(['status' => 'in_stock', 'warehouse_id' => 1, 'storage_location_id' => 10]);
+});
+
+it('rejects a rack-level serial count while serials of the item have no rack in that warehouse', function (): void {
+    allSerials(1, 2);
+    Serial::create(['id' => 3, 'item_id' => 1, 'serial_no' => 'SN-3', 'status' => 'in_stock']);
+    allPost('purchase_receipt', [new LineData(1, 1, 1, 1, unitCost: 9, serialId: 3)], 'GR-SN-3-NO-RACK');
+
+    expect(fn() => allPost('stock_count', [new LineData(1, 1, 1, 2, 10, meta: ['serial_ids' => [1, 2]])], 'COUNT-RACK', '2026-09-05'))
+        ->toThrow(DomainException::class, 'count it at warehouse level');
+
+    // At warehouse level every serial in the warehouse counts: 3 (no rack) is missing.
+    $document = allPost('stock_count', [new LineData(1, 1, 1, 2, meta: ['serial_ids' => [1, 2]])], 'COUNT-WH', '2026-09-05');
+    expect(DocumentLine::query()->where('document_id', $document->id)->where('line_no', 1)->sole()->meta['_stock_count']['missing_serial_ids'])->toBe([3])
+        ->and(allSerialState(3)['status'])->toBe('lost');
+});
+
+it('settles negative layers at the destination when a transfer arrives, like a receipt', function (): void {
+    config(['inventory.policies.negative_stock' => ['mode' => 'allow', 'applies_to' => ['goods_issue']]]);
+    allPost('purchase_receipt', [new LineData(1, 1, 2, 1, unitCost: 10)], 'GR-W2');
+    allPost('goods_issue', [new LineData(1, 1, 2, 3)], 'GI-W2-NEG');
+    allPost('purchase_receipt', [new LineData(1, 1, 1, 3, unitCost: 20)], 'GR-W1');
+
+    $transfer = allTransfer([new LineData(1, 1, 1, 3)]);
+    $in = StockLedger::query()->whereIn('document_line_id', $transfer->lines()->select('id'))->where('direction', 'in')->sole();
+    $adjustment = \ESolution\Inventory\Models\CostAdjustment::query()->sole();
+
+    expect($in->amount)->toBe('60.000000')
+        ->and(CostLayer::query()->where('is_negative', true)->sole()->remaining_qty)->toBe('0.000000')
+        ->and([$adjustment->settled_qty, $adjustment->provisional_unit_cost, $adjustment->actual_unit_cost, $adjustment->amount_delta])
+        ->toBe(['2.000000', '10.000000', '20.000000', '20.000000'])
+        ->and(allLayers(1, 2))->toBe([['1.000000', '20.000000', null]])
+        ->and(allBalance(1, 2)[0])->toBe('1.000000');
+});
+
+it('backfills lost for issued serials whose last movement was a count loss', function (): void {
+    allSerials(1, 2);
+    allPost('goods_issue', [new LineData(1, 1, 1, 1, 10, serialId: 1)], 'GI-SOLD');
+    allPost('stock_count', [new LineData(1, 1, 1, 0, 10, meta: ['serial_ids' => []])], 'COUNT-LOSE', '2026-09-05');
+    // Data written before 4.3.0 marked a count loss `issued`.
+    Serial::query()->whereKey(2)->update(['status' => 'issued']);
+
+    (require dirname(__DIR__, 2) . '/database/migrations/2026_12_27_000015_mark_count_lost_inv_serials.php')->up();
+
+    expect(allSerialState(1)['status'])->toBe('issued')
+        ->and(allSerialState(2)['status'])->toBe('lost');
 });

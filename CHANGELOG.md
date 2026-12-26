@@ -16,9 +16,13 @@ All notable changes to this project are documented here. The format follows
   exactly, including serial rows and batch layers.
 - The destination gets one layer per issued source layer, so FIFO cost tiers are not blended.
 - Serial stock counts: a count line for a serial-tracked item lists meta `serial_ids`. Missing serials
-  are issued as count loss, and known serials that are not in stock are received as found. Unknown
-  serials and serials in stock elsewhere are rejected. Kit count lines accept counted `serial_ids` for
-  serial components.
+  are issued as count loss with the new serial status `lost`. Only a `lost` serial can be counted back
+  in as found; sold, issued, reversed-away, unknown and elsewhere-in-stock serials are rejected. A rack
+  count is refused while serials of the item have no rack in that warehouse. Kit count lines accept
+  counted `serial_ids` for serial components. A migration marks existing `issued` serials whose last
+  movement was a count loss `lost`.
+- A transfer arriving at a warehouse with negative layers settles them as a receipt does. Previously
+  it was refused.
 
 ### Changed
 - Plain transfer lines and kit components share one path (`PostingEngine::transferSlice()`, which

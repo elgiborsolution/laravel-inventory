@@ -707,12 +707,11 @@ final class PostingEngine
      */
     public function transferSlice(Document $document, LineData $out, int $targetWarehouseId, ?int $targetLocationId, int $lineNo): array
     {
-        foreach ([[$out->warehouseId, $out->storageLocationId], [$targetWarehouseId, $targetLocationId]] as [$warehouseId, $locationId]) {
-            [$scopeType, $scopeId] = $this->depth->costingScope($warehouseId, $locationId);
-            if (CostLayer::query()->where('item_id', $out->itemId)->where('scope_type', $scopeType)->where('scope_id', $scopeId)
-                ->where('remaining_qty', '<', 0)->exists()) {
-                throw new \DomainException('Settle negative cost layers before transfer or reversal.');
-            }
+        // The destination settles its negative layers as a receipt does (receiveLayer); the source must have none.
+        [$scopeType, $scopeId] = $this->depth->costingScope($out->warehouseId, $out->storageLocationId);
+        if (CostLayer::query()->where('item_id', $out->itemId)->where('scope_type', $scopeType)->where('scope_id', $scopeId)
+            ->where('remaining_qty', '<', 0)->exists()) {
+            throw new \DomainException('Settle negative cost layers at the source before transferring.');
         }
         $outLine = $this->createAndValidateLine($document, $out, $lineNo, 'out', kitComponent: true);
         if ($this->movementPolicies->resolve($outLine) !== null) {
@@ -764,7 +763,7 @@ final class PostingEngine
      * issue marks it issued (it must be in stock there). The previous and new state go to line meta `_serial`,
      * which a reversal restores.
      */
-    private function moveSerial(DocumentLine $line, string $direction): void
+    private function moveSerial(DocumentLine $line, string $direction, string $outStatus = 'issued'): void
     {
         if ($line->serial_id === null) {
             return;
@@ -787,7 +786,7 @@ final class PostingEngine
         $before = $serial->only($fields);
         $serial->forceFill($direction === 'in'
             ? ['status' => 'in_stock', 'warehouse_id' => $line->warehouse_id, 'storage_location_id' => $line->storage_location_id]
-            : ['status' => 'issued'])->save();
+            : ['status' => $outStatus])->save();
         $line->meta = array_merge($line->meta ?? [], ['_serial' => ['before' => $before, 'after' => $serial->only($fields)]]);
         $line->save();
     }
@@ -907,9 +906,10 @@ final class PostingEngine
 
     /**
      * Serial count: compare the counted serials with those in stock at the line's location (rows already locked).
-     * A missing serial is issued as count loss from where it is recorded; a counted serial that is known but not
-     * in stock (e.g. issued earlier) is received as found at the line's unit cost, else the pool average. A counted
-     * serial in stock elsewhere is rejected (transfer it instead). The count line itself books nothing.
+     * A missing serial is issued as count loss from where it is recorded and gets status `lost`; a counted serial
+     * that is `lost` is received as found at the line's unit cost, else the pool average. Any other counted serial
+     * not in stock here (sold, issued, reversed away, or in stock elsewhere) is rejected. A rack count is refused
+     * while serials of the item have no rack in its warehouse. The count line itself books nothing.
      *
      * @return list<DocumentLine> the loss and found lines
      */
@@ -919,11 +919,19 @@ final class PostingEngine
         sort($counted);
         $item = Item::query()->findOrFail($line->item_id);
         $this->assertCountedSerials($item, $counted, Decimal::of(count($counted)), (int) $line->line_no);
+        // A rack count cannot see serials recorded without a rack in its warehouse; count those at warehouse level.
+        if ($line->storage_location_id !== null && Serial::query()->where('item_id', $line->item_id)->where('status', 'in_stock')
+            ->where('warehouse_id', $line->warehouse_id)->whereNull('storage_location_id')->exists()) {
+            throw new \DomainException("Line {$line->line_no}: serials of item {$line->item_id} in warehouse {$line->warehouse_id} have no rack; count it at warehouse level (no storage location).");
+        }
         $inStock = $this->serialsInStock($line);
         $missing = array_values(array_diff($inStock, $counted));
         $found = array_values(array_diff($counted, $inStock));
-        foreach (Serial::query()->whereIn('id', $found)->where('status', 'in_stock')->get() as $serial) {
-            throw new \DomainException("Line {$line->line_no}: serial {$serial->serial_no} is in stock elsewhere (warehouse {$serial->warehouse_id}); transfer it instead of counting it here.");
+        // Only a serial lost in an earlier count can be found: a sold, issued or reversed-away serial stays out.
+        foreach (Serial::query()->whereIn('id', $found)->where('status', '!=', 'lost')->get() as $serial) {
+            throw new \DomainException($serial->status === 'in_stock' && $serial->warehouse_id !== null
+                ? "Line {$line->line_no}: serial {$serial->serial_no} is in stock elsewhere (warehouse {$serial->warehouse_id}); transfer it instead of counting it here."
+                : "Line {$line->line_no}: serial {$serial->serial_no} was not lost in a stock count (status {$serial->status}); it cannot be counted back into stock.");
         }
         $unitCost = $line->unit_cost;
         if ($found !== [] && $unitCost === null) {
@@ -952,7 +960,7 @@ final class PostingEngine
             ]);
             $this->locks->assertMovementAllowed($child, $direction, (string) $document->document_type, '1.000000');
             $direction === 'in' ? $this->receive($child, $costing) : $this->issue($child, $costing);
-            $this->moveSerial($child, $direction);
+            $this->moveSerial($child, $direction, 'lost');
             $moved[] = $child;
         }
 
