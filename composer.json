@@ -72,12 +72,6 @@
       ]
     }
   },
-  "repositories": [
-    {
-      "type": "vcs",
-      "url": "https://github.com/elgiborsolution/laravel-support"
-    }
-  ],
   "replace": {
     "elgibor-solution/laravel-inventory-asset": "*",
     "elgibor-solution/laravel-inventory-automotive": "*",

@@ -172,8 +172,7 @@ jobs:
       # The real optional packages are installed only in this job; other jobs keep testing them absent.
       - name: Install the real optional packages
         run: |
-          composer config repositories.approval vcs https://github.com/elgiborsolution/laravel-approval-flow
-          composer require --dev --no-update "elgibor-solution/laravel-accounting:^3.1" "e-solution/laravel-approval-flow:^1.1"
+          composer require --dev --no-update "elgibor-solution/laravel-accounting:^4.0" "e-solution/laravel-approval-flow:^2.0"
           composer update --prefer-dist --no-interaction --no-progress
       - name: Real-package bridge fixtures and approval concurrency
         run: >-
