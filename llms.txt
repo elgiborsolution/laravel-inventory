@@ -1,0 +1,31 @@
+# elgibor-solution/laravel-inventory
+
+> Inventory core for Laravel 12/13 (PHP 8.2+, ext-bcmath): scoped stock, an append-only stock ledger, FIFO, moving-average and weighted-average costing, batch and serial tracking, reservations, warehouse and rack transfers, exact-cost reversals, Stock Cards, kits and reorder points. Nine vertical modules (asset, automotive, food, healthcare, library, manufacturing, project, retail, wms) are bundled and activated by publishing their config. Optional bridges post journals to elgibor-solution/laravel-accounting and pause documents through e-solution/laravel-approval-flow.
+
+- Use the `Inventory` facade (`post`, `transfer`, `reverse`, `reserve`, `consume`, ...); never write ledger rows directly.
+- Quantities and money are bcmath numeric strings (scale 6), never float.
+- No HTTP routes and no permissions; host apps authorize their own endpoints.
+- Events: `DocumentPosted`, `AccountingSyncFailed`, `ReorderPointReached` (all after commit).
+
+## Docs
+
+- [README](https://github.com/elgiborsolution/laravel-inventory/blob/main/README.md): install, config, posting, events, idempotency, upgrading
+- [AGENTS.md](https://github.com/elgiborsolution/laravel-inventory/blob/main/AGENTS.md): public API, invariants, bridge contracts
+- [CHANGELOG](https://github.com/elgiborsolution/laravel-inventory/blob/main/CHANGELOG.md)
+- [Config](https://github.com/elgiborsolution/laravel-inventory/blob/main/config/inventory.php)
+- [Source reference (generated)](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/SOURCE_REFERENCE.md)
+- [Accounting bridge](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/ACCOUNTING_BRIDGE.md)
+- [Approval bridge](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/APPROVAL_BRIDGE.md)
+- [Transfer and reversal](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/TRANSFER_REVERSAL.md)
+- [Installation (Bahasa Indonesia)](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/INSTALLATION.md)
+- [Sales and purchasing integration](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/SALES_PURCHASING_INTEGRATION.md)
+
+## Optional
+
+- [Ecosystem installation and release runbook](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/ECOSYSTEM_RELEASE.md)
+- [Release notes (history)](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/RELEASE_NOTES.md)
+- [Package boundaries](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/architecture/PACKAGE_BOUNDARIES.md)
+- [Supported versions](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/architecture/SUPPORTED_VERSIONS.md)
+- [Governance](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/architecture/GOVERNANCE.md)
+- [Legacy disposition](https://github.com/elgiborsolution/laravel-inventory/blob/main/docs/architecture/LEGACY_DISPOSITION.md)
+- [Release register](https://github.com/elgiborsolution/laravel-inventory/blob/main/IMPLEMENTATION_TODO.md)

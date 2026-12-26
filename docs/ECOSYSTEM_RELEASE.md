@@ -1,7 +1,8 @@
 # Ecosystem installation and release runbook
 
-Status: development baseline, NOT release-ready. Phase 14 adds local evidence;
-it does not waive open Core acceptance criteria or external integration blockers.
+Status: Core is released (3.1.0 onward; current version in [CHANGELOG](../CHANGELOG.md)) and
+`composer release:preflight` passes. The release-evidence list below still applies to each new release
+and to every host deployment.
 
 ## Install and configure
 
@@ -141,8 +142,8 @@ release environment. Run `composer release:preflight` to reject unchecked P0,
 acceptance, gate and blocker entries in IMPLEMENTATION_TODO.md. The checker is
 read-only, intentionally conservative, and is also run by CI for tag refs.
 It cannot prevent a local git tag or replace server-side release protection.
-It is not part of ordinary green development checks because the baseline has
-known blockers. No tag or artifact is created by these commands.
+It is not part of `composer check`; run it before tagging. No tag or artifact is
+created by these commands.
 
 Before any release, attach evidence for:
 

@@ -1,5 +1,9 @@
 # Release notes
 
+Releases from 3.1.0 on are listed in [CHANGELOG](../CHANGELOG.md). The sections below
+are kept as history; where they conflict with the CHANGELOG (for example 4.2.0/4.3.0 added
+bridge-enabled, tracked and non-FIFO transfers and reversals), the CHANGELOG wins.
+
 ## 3.1.0 — Core release gate
 
 Scope decision: the Core release covers Phases 0–4 of `IMPLEMENTATION_TODO.md` and
@@ -57,4 +61,3 @@ performance evidence and full security review remain prerequisites where enabled
 Fail-closed domain modules must stay fail-closed until prerequisites are verified.
 Fresh installs only; there is no legacy production migration tool or built-in UI.
 Loan Serial lifecycle and cross-vertical allocation are host integration constraints.
-No release tag has been created by this patch.

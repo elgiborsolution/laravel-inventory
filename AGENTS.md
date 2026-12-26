@@ -1,0 +1,135 @@
+# elgibor-solution/laravel-inventory
+
+Inventory core for Laravel: scoped stock, append-only ledger, FIFO / moving / weighted-average costing,
+batch and serial tracking, reservations, transfers, reversals and Stock Cards, with nine bundled
+vertical modules and optional accounting and approval bridges.
+
+## Install
+
+```bash
+composer require elgibor-solution/laravel-inventory    # PHP ^8.2, ext-bcmath, Laravel ^12|^13
+php artisan vendor:publish --tag=inventory-config      # config/inventory.php
+php artisan migrate
+php artisan inventory:validate-config
+```
+
+- Core migrations are **auto-loaded** (`loadMigrationsFrom`); `inventory-migrations` publishing is optional
+  (do not publish and also keep the auto-loaded copies under new names).
+- Publish tags: `inventory-config` (also `inventory-core-config`, same file), `inventory-migrations`,
+  `inventory-<module>-config` for `asset`, `automotive`, `food`, `healthcare`, `library`, `manufacturing`,
+  `project`, `retail`, `wms`. A module is active when `config/inventory-<module>.php` exists; then its provider
+  and migrations load. Run `php artisan config:clear` before publishing a module config.
+- No env keys. Accounting needs `inventory.accounting.enabled = true` plus `elgibor-solution/laravel-accounting`;
+  approval activates when `e-solution/laravel-approval-flow` is installed.
+
+## Public API
+
+Facade `ESolution\Inventory\Facades\Inventory` -> `Services\InventoryManager` (alias `inventory.manager`):
+
+| Method | Purpose |
+|---|---|
+| `post(DocumentData $d): Document` | Post a stock document (receipt, issue, adjustment, count, ...) |
+| `transfer(TransferData $d): Document` | Warehouse/rack transfer at exact issue value |
+| `reverse(ReversalRequest $r): Document` | Exact-cost reversal of a posted document (once) |
+| `resumeApproved(int $documentId): Document` | Post an approved document (exactly once) |
+| `syncAccounting(int $documentId): ?string` | (Re)post the document's journal; returns journal id |
+| `reserve(int $itemId, $qty, int $warehouseId, string $sourceType, string $sourceId): Reservation` | Reserve stock |
+| `release(int $reservationId, $qty = null)`, `consume(int $reservationId, $qty, string $idempotencyKey, ?int $documentLineId = null)` | Release / consume a reservation |
+| `availability(int $itemId, int $warehouseId): StockAvailability` | On hand, reserved, locked, available |
+| `stockCard(...)`, `movements(...)`, `valuation(...)` | Read-only queries |
+| `lock(...)`, `freeze(...)`, `unlock(int $lockId)` | Quantity locks / scope freeze |
+| `defineKit(int $kitItemId, array $components)`, `reserveKit(...)`, `kitAvailability(...)` | Bundles / kits |
+
+DTOs (`DTO\`): `DocumentData(type, organizationId, trxDate, lines, externalId?, sourceType='inventory', sourceId?, ...,
+additionalJournalLines, accountingServiceCode?, tenantIdentity?, approval*...)`, `LineData(itemId, uomId,
+warehouseId, qty, storageLocationId?, ..., unitCost?, batchId?, serialId?, meta, transactionPrice?, ...)`,
+`TransferData`, `ReversalRequest(documentId, reason, externalId?)`. Models in `Models\` (tables `inv_*`).
+
+Contracts (`Contracts\`) for host extension through the container: `CostingDriver`, `MovementPolicy`,
+`MovementPolicyRegistry`, `DocumentTypeRegistry`, `AccountingBridge`, `AccountingJournalGateway`,
+`ApprovalBridge`, `ApprovalWorkflowGateway`, `ItemRepository`, `LedgerRepository`, `ReservationRepository`.
+Full method list: `docs/SOURCE_REFERENCE.md` (generated).
+
+Commands: `inventory:validate-config`, `inventory:modules`, `inventory:accounting:validate`,
+`inventory:accounting:sync [--list]`, `inventory:approval:validate`, `inventory:reorder:check`.
+
+Routes: none. The package registers no HTTP routes.
+
+## Config (`config/inventory.php`)
+
+- `organization.levels`, `storage.levels`: enabled organization and storage depth.
+- `costing`: `default_method` (`fifo`), `scope` (`warehouse`/`rack`), `negative_stock_cost`, `weighted_average.basis`.
+- `inventory_model.default`: movement model (`standard`).
+- `kits.explode_on_receipt`: explode kit receipts into components.
+- `idempotency.mode`: `return_existing` for retried `post()`.
+- `policies`: `posting`, `negative_stock` (`block`/`allow`, `applies_to`), `certificate`, `reservation` protection.
+- `accounting`: `enabled`, `connection`, `tenant_payload_key`, `document_mapping_keys`, `service_code_map`,
+  `warehouse_inventory_accounts`.
+- `approval`: `register_approvable_types`, `rejection_status_map` (`draft` or `cancelled` per type).
+- `events.after_commit`.
+
+## Permissions
+
+None. No routes, gates or ability checks exist in this package. Host apps that expose inventory endpoints
+authorize them with their own `Inventory.<Resource>.<Action>` permissions.
+
+## Events
+
+| Event | When | Payload |
+|---|---|---|
+| `Events\DocumentPosted` | Once per document reaching `posted` (post, approved resume, transfer, reversal), after the outer transaction commits; never for rolled-back or approval-paused documents | `document` |
+| `Events\AccountingSyncFailed` | After commit, when the journal call failed; stock stays posted, retry with `inventory:accounting:sync` | `document`, `exception` |
+| `Events\ReorderPointReached` | After commit, once per newly opened reorder notification | `notification` |
+
+Delivery is in-process; a listener that fails after commit is not retried. No webhooks.
+Approval callbacks arrive as writes to `inv_documents.approval_status` (by approval-flow); the
+`DocumentApprovalObserver` locks the row, so a repeated callback is a no-op.
+
+## Testing in apps
+
+No fake shipped in `src/`. Bind your own test doubles for `Contracts\AccountingJournalGateway` and
+`Contracts\ApprovalWorkflowGateway` (see `tests/Fakes/FakeAccountingJournalGateway.php` and
+`FakeApprovalWorkflowGateway.php` in this repo for the shape), or leave the optional packages absent so the
+Null bridges post without external calls. Run the real migrations (SQLite works) and call the facade.
+
+## Invariants (do not break)
+
+- Quantities and money are bcmath numeric strings via `Support\Decimal` (scale 6, matching `decimal(24,6)`;
+  intermediate scale 12; rounded half away from zero). Never float. `Decimal::of()` rejects NaN, INF and
+  scientific notation. Costing drivers take and return numeric strings (since 4.0).
+- Posted ledger rows are append-only (model guards); corrections only through `reverse()`, one pending or
+  posted reversal per document.
+- Every state change runs in a DB transaction with row locks plus DB constraints; failure leaves no partial effect.
+- Idempotency: `post()` per `(organization_id, source_type, external_id)` (different payload rejected);
+  `transfer()`/`reverse()` per external id; `consume()` per `(reservation, key)`; `resumeApproved()` and
+  `syncAccounting()` exactly once. `reserve()`, `lock()`, `freeze()`, partial `release()` are **not** idempotent.
+- Core writes only `inv_*` tables; verticals depend on Core only, never on each other (architecture tests).
+- **Accounting bridge** (`Bridges\ExternalAccountingBridge` + `LaravelAccountingJournalGateway`): after commit
+  the bridge calls laravel-accounting `JournalService::journalByMapping(['service_code', 'trx_date',
+  'source_type' => Document morph class, 'source_id' => document id, 'items' => [{mapping_key, amount,
+  account_id?}]])`. Amounts are 6-decimal strings; laravel-accounting rounds each to its `money.scale` (2).
+  Before posting it looks up an existing non-reversal journal by `source_type`+`source_id` and locks the
+  document row, so it is idempotent without an accounting-side unique index. Reversals call
+  `JournalService::reverse($journalId, $reason)` and find the reversing journal by `reversal_of_id`. An
+  original whose journal is pending or failed must be synced before it can be reversed. Transfer mapping keys
+  must be dynamic (`is_dynamic`). Failures are stored in `inv_documents.accounting_error` and fire `AccountingSyncFailed`.
+- **Approval bridge** (`ExternalApprovalBridge` + `LaravelApprovalWorkflowGateway`): calls approval-flow
+  `WorkflowEngine::checkApprovalRequired(module: document_type, action, data, detailData, tenantId)`; when
+  `required` it needs `workflow_id` and `rule_id`, then `submit(...)` with `approvableType` = Document morph class.
+  Core owns `status`; approval-flow owns `approval_status`. Approved -> resume posting once; rejected -> mapped
+  `draft`/`cancelled` (reversals always `cancelled`).
+- Both bridges absent or disabled must not change stock-posting results (Null bridges).
+- Released migrations are immutable: new migration for schema changes, with rerun-safe guards (no
+  `Schema::hasForeignKey`, it is missing on older Laravel 12).
+- `IMPLEMENTATION_TODO.md` is the input of `composer release:preflight`; keep its checkbox format.
+
+## Working on this repo
+
+- `composer test` (Pest + Testbench), `composer analyse` (Larastan), `composer format:check` (php-cs-fixer),
+  `composer docs:check` (regenerate with `php tools/reference.php > docs/SOURCE_REFERENCE.md` after changing
+  public `src/` signatures or migrations), `composer check` (all four), `composer release:preflight`,
+  `composer validate --strict`, `composer audit`.
+- Tests: `tests/Feature`, `tests/Unit`, `tests/Architecture`, one `tests/<Module>Feature` per module; fakes in `tests/Fakes`.
+- CI: PHP 8.2 / Laravel 12 and 8.3 / Laravel 13; full suite and concurrency on MySQL 8.4 and PostgreSQL 16;
+  real accounting + approval packages job; coding standard; distribution tooling (Python).
+- CHANGELOG.md (Keep a Changelog); SemVer, tags without prefix (`4.3.1`). Breaking change -> major.
