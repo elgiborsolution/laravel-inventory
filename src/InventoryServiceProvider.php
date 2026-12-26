@@ -37,6 +37,7 @@ use ESolution\Inventory\Services\WorkflowEngine;
 use ESolution\Inventory\Support\ApprovalPackageInspector;
 use ESolution\Inventory\Support\DocumentTypeDefinition;
 use ESolution\Inventory\Support\ModuleCatalog;
+use Illuminate\Support\Arr;
 use Illuminate\Support\ServiceProvider;
 
 final class InventoryServiceProvider extends ServiceProvider
@@ -44,6 +45,7 @@ final class InventoryServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__ . '/../config/inventory.php', 'inventory');
+        $this->mergeNestedDefaults();
 
         $this->app->singleton(AccountingJournalGateway::class, LaravelAccountingJournalGateway::class);
         $this->app->singleton(AccountingBridge::class, function ($app): AccountingBridge {
@@ -135,6 +137,24 @@ final class InventoryServiceProvider extends ServiceProvider
         }
         config(['approval-flow.approvable_types' => (array) config('approval-flow.approvable_types', [])
             + [(new Document())->getMorphClass() => ['model' => Document::class, 'tenant_column' => 'organization_id']]]);
+    }
+
+    /**
+     * mergeConfigFrom() merges top-level keys only, so a config published before a release lacks that
+     * release's nested keys. Fill those from the package defaults; a key the host set (even to null) wins.
+     */
+    private function mergeNestedDefaults(): void
+    {
+        if ($this->app->configurationIsCached()) {
+            return;
+        }
+        $defaults = require __DIR__ . '/../config/inventory.php';
+        $config = (array) $this->app['config']->get('inventory', []);
+        foreach (['accounting.service_code_map.warehouse_transfer', 'accounting.warehouse_inventory_accounts'] as $key) {
+            if (! Arr::has($config, $key)) {
+                $this->app['config']->set('inventory.' . $key, Arr::get($defaults, $key));
+            }
+        }
     }
 
     public function boot(): void

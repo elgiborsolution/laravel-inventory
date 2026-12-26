@@ -257,3 +257,20 @@ test('real approval pauses a configured transfer and a receipt reversal, then po
         ->and((float) DB::table('acc_journal_entry_details')->where('journal_entry_id', $original->id)->sum('debit'))->toBe(50.0)
         ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('0.000000');
 });
+
+test('real accounting validation and posting reject non-dynamic transfer keys with different warehouse accounts', function (): void {
+    realTransferAccounting();
+    // Only the services the fixture seeds, so the command reaches the transfer key check.
+    config()->set('inventory.accounting.service_code_map', ['purchase_receipt' => 'PURCHASE_CREDIT', 'warehouse_transfer' => 'STOCK_TRANSFER']);
+    $this->artisan('inventory:accounting:validate')->assertSuccessful();
+    DB::table('acc_service_accounts')->where('mapping_key', 'like', 'stock_transfer_inventory_%')
+        ->update(['is_dynamic' => false, 'account_id' => config('inventory.accounting.warehouse_inventory_accounts.1')]);
+    realReceipt('REAL-TR-STATIC-GR');
+
+    $this->artisan('inventory:accounting:validate')
+        ->expectsOutputToContain('stock_transfer_inventory_d')
+        ->assertFailed();
+    expect(fn() => realTransfer('REAL-TR-STATIC'))->toThrow(AccountingMappingIncompleteException::class, 'must be dynamic');
+    expect(Document::query()->where('document_type', 'warehouse_transfer')->exists())->toBeFalse()
+        ->and(DB::table('acc_journal_entries')->count())->toBe(1);
+});

@@ -11,6 +11,7 @@ use ESolution\Inventory\DTO\DocumentData;
 use ESolution\Inventory\DTO\LineData;
 use ESolution\Inventory\DTO\ReversalRequest;
 use ESolution\Inventory\DTO\TransferData;
+use ESolution\Inventory\Exceptions\AccountingMappingIncompleteException;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\Serial;
 use ESolution\Inventory\Models\StockLedger;
@@ -100,6 +101,39 @@ it('rejects a transfer whose warehouse has no inventory account while the other 
 
     expect(fn() => bridgeTransfer())->toThrow(ESolution\Inventory\Exceptions\AccountingMappingIncompleteException::class, 'warehouse 2')
         ->and(Document::query()->where('document_type', 'warehouse_transfer')->count())->toBe(0);
+});
+
+it('rejects a transfer whose mapping keys are not dynamic, so both legs cannot post to one fixed account', function (): void {
+    $gateway = bridgeAccounting();
+    $gateway->mappingKeys = [
+        'stock_transfer_inventory_d' => ['is_dynamic' => false, 'account_id' => 'ACC-FIXED'],
+        'stock_transfer_inventory_k' => ['is_dynamic' => true, 'account_id' => null],
+    ];
+    config(['inventory.accounting.warehouse_inventory_accounts' => [1 => 'ACC-INV-1', 2 => 'ACC-INV-2']]);
+    bridgeReceipt();
+
+    expect(fn() => bridgeTransfer())->toThrow(AccountingMappingIncompleteException::class, "'stock_transfer_inventory_d' must be dynamic");
+    expect(Document::query()->where('document_type', 'warehouse_transfer')->exists())->toBeFalse()
+        ->and($gateway->posts)->toHaveCount(1);
+});
+
+it('fails closed without a journal when both transfer legs resolve to one account at posting time', function (): void {
+    $gateway = bridgeAccounting();
+    config(['inventory.accounting.warehouse_inventory_accounts' => [1 => 'ACC-INV-1', 2 => 'ACC-INV-2']]);
+    bridgeReceipt();
+    $gateway->postException = new RuntimeException('accounting down');
+    $transfer = bridgeTransfer();
+    // The mapping changed to fixed accounts after the transfer posted; the retry must not book a no-op journal.
+    $gateway->postException = null;
+    $gateway->mappingKeys = [
+        'stock_transfer_inventory_d' => ['is_dynamic' => false, 'account_id' => 'ACC-FIXED'],
+        'stock_transfer_inventory_k' => ['is_dynamic' => false, 'account_id' => 'ACC-FIXED'],
+    ];
+    $this->artisan('inventory:accounting:sync');
+
+    expect($transfer->refresh()->accounting_synced_at)->toBeNull()
+        ->and($transfer->accounting_error)->toContain('ACC-FIXED')
+        ->and($gateway->posts)->toHaveCount(1);
 });
 
 it('records a failed transfer journal and posts it once on retry', function (): void {
@@ -236,4 +270,19 @@ it('rejects receiving a serial that is already in stock', function (): void {
 
     expect(fn() => bridgeReceipt('GR-SN-1-AGAIN', 1))->toThrow(DomainException::class, 'already in stock')
         ->and(Serial::query()->findOrFail(1)->warehouse_id)->toBe(1);
+});
+
+it('falls back to the 4.2 defaults when the published config predates them, keeping host overrides', function (): void {
+    $published = require dirname(__DIR__, 2) . '/config/inventory.php';
+    unset($published['accounting']['service_code_map']['warehouse_transfer'], $published['accounting']['warehouse_inventory_accounts']);
+    config(['inventory' => $published]);
+    (new ESolution\Inventory\InventoryServiceProvider(app()))->register();
+
+    expect(app(ServiceCodeResolver::class)->resolve('warehouse_transfer'))->toBe('STOCK_TRANSFER')
+        ->and(config('inventory.accounting.warehouse_inventory_accounts'))->toBe([]);
+
+    $published['accounting']['service_code_map']['warehouse_transfer'] = null;
+    config(['inventory' => $published]);
+    (new ESolution\Inventory\InventoryServiceProvider(app()))->register();
+    expect(app(ServiceCodeResolver::class)->resolve('warehouse_transfer'))->toBeNull();
 });

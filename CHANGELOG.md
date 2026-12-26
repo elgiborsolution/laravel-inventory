@@ -19,6 +19,15 @@ All notable changes to this project are documented here. The format follows
   The optional `Contracts\FindsReversalJournal` gateway interface (implemented by the laravel-accounting
   gateway) makes the retry idempotent. An original whose journal is pending or failed must be synced
   before it can be reversed.
+- Transfer mapping keys must be dynamic (`is_dynamic`). Otherwise laravel-accounting ignores the
+  per-warehouse account. The in-transaction validation and `inventory:accounting:validate` reject
+  non-dynamic keys. At posting time, the optional `Contracts\InspectsMappingKeys` gateway check
+  refuses a journal whose two legs would book one account and records the error.
+- A reversal reverses the whole original journal, including AP and tax lines. `tenantIdentity` is not
+  passed to `JournalService::reverse()`: hosts must resolve the tenant before calling `reverse()`.
+- A config published before 4.2.0 gets the new nested defaults
+  (`service_code_map.warehouse_transfer` = `STOCK_TRANSFER`, `warehouse_inventory_accounts` = `[]`).
+  `mergeConfigFrom()` only merges top-level keys. A value the host sets, even `null`, still wins.
 - A rejected reversal is always cancelled (terminal). A cancelled reversal releases the original
   (`reversal_of_id` and its idempotency key move to `_cancelled_reversal` meta), so the original can be
   reversed again by a new request. Only one pending or posted reversal per document is allowed, enforced

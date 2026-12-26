@@ -142,6 +142,8 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `all(): array`
 - [ESolution\Inventory\Contracts\FindsReversalJournal](../src/Contracts/FindsReversalJournal.php)
   - `findReversalJournalId(string $journalId): ?string`
+- [ESolution\Inventory\Contracts\InspectsMappingKeys](../src/Contracts/InspectsMappingKeys.php)
+  - `mappingKey(string $mappingKey): ?array`
 - [ESolution\Inventory\Contracts\ItemRepository](../src/Contracts/ItemRepository.php)
   - `find(int $id): ESolution\Inventory\Models\Item`
   - `lockForUpdate(array $ids): void`

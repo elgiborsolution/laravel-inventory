@@ -26,6 +26,14 @@ final class AccountingCatalog
             ->exists();
     }
 
+    /** @return array{is_dynamic: bool, account_id: ?string}|null */
+    public function mappingKey(string $mappingKey): ?array
+    {
+        $row = $this->table('service_accounts')->where('mapping_key', $mappingKey)->first(['is_dynamic', 'account_id']);
+
+        return $row === null ? null : ['is_dynamic' => (bool) $row->is_dynamic, 'account_id' => $row->account_id === null ? null : (string) $row->account_id];
+    }
+
     private function table(string $name): Builder
     {
         return DB::connection(config('inventory.accounting.connection'))->table($this->prefix() . $name);

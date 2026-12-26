@@ -79,7 +79,11 @@ the inventory transaction, the journal posts after commit, and a failure is stor
   (amounts are netted per account). The service is `service_code_map.warehouse_transfer`
   (default `STOCK_TRANSFER`) and the roles `inventory_debit` / `inventory_credit` in
   `document_mapping_keys.warehouse_transfer`. Those keys must be dynamic (`is_dynamic`) in
-  laravel-accounting so the account id from the payload is used. With accounting enabled, an
+  laravel-accounting so the account id from the payload is used. A non-dynamic key would
+  book its fixed account on both legs, so the in-transaction validation and
+  `inventory:accounting:validate` reject it. A gateway implementing `Contracts\InspectsMappingKeys`
+  (the default one does) also re-checks at posting time: if both legs would book one account, the
+  journal is not posted and the error is recorded. With accounting enabled, an
   unmapped warehouse on an inter-account transfer is rejected before any stock moves.
 - **Reversal**: when the original has a journal, the reversal document posts its reversal through
   `JournalService::reverse()` (it is not re-mirrored), so the original journal is never edited.
@@ -87,7 +91,11 @@ the inventory transaction, the journal posts after commit, and a failure is stor
   pending or failed (`accounting_synced_at` empty), the stock reversal is refused until
   `inventory:accounting:sync` settles it, so a journal cannot be posted for stock that was already
   reversed. A retry finds an existing reversal journal (`FindsReversalJournal`) instead of
-  reversing twice.
+  reversing twice. The **whole** original journal is reversed, including caller lines such as
+  AP or tax from `additionalJournalLines`; post a separate journal if only the stock part should be
+  undone. `JournalService::reverse()` takes no tenant, so `tenantIdentity` is not passed on reversal.
+  Hosts that route tenants through `tenant_payload_key` must resolve the tenant (e.g. bind the
+  tenant context) before calling `reverse()` or `inventory:accounting:sync`.
 
 ## Corrections and retries
 

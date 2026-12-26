@@ -66,6 +66,19 @@ final class ValidateAccountingCommand extends Command
             }
         }
 
+        // laravel-accounting honours the per-warehouse account only on dynamic keys.
+        if ((array) config('inventory.accounting.warehouse_inventory_accounts', []) !== []) {
+            foreach (['inventory_debit', 'inventory_credit'] as $role) {
+                $key = config("inventory.accounting.document_mapping_keys.warehouse_transfer.{$role}");
+                $mapping = is_string($key) && $key !== '' ? $catalog->mappingKey($key) : null;
+                if ($mapping === null || ! $mapping['is_dynamic']) {
+                    $this->error("warehouse_transfer role '{$role}' needs an existing dynamic (is_dynamic) mapping key; got '" . (is_string($key) ? $key : '') . "'.");
+
+                    return self::FAILURE;
+                }
+            }
+        }
+
         $this->info('Inventory accounting configuration is valid.');
 
         return self::SUCCESS;

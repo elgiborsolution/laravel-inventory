@@ -7,6 +7,7 @@ use ESolution\Inventory\Bridges\Support\ServiceCodeResolver;
 use ESolution\Inventory\Contracts\AccountingBridge;
 use ESolution\Inventory\Contracts\AccountingJournalGateway;
 use ESolution\Inventory\Contracts\FindsReversalJournal;
+use ESolution\Inventory\Contracts\InspectsMappingKeys;
 use ESolution\Inventory\Contracts\ValidatesAccountingPosting;
 use ESolution\Inventory\DTO\AccountingPostingData;
 use ESolution\Inventory\Exceptions\AccountingMappingIncompleteException;
@@ -34,7 +35,14 @@ final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccou
 
             return;
         }
-        $this->payload($document, $data);
+        $payload = $this->payload($document, $data);
+        if ($payload !== null && $document->document_type === 'warehouse_transfer' && $this->gateway instanceof InspectsMappingKeys) {
+            foreach (array_unique(array_column($payload['items'], 'mapping_key')) as $key) {
+                if (($this->gateway->mappingKey($key)['is_dynamic'] ?? true) === false) {
+                    throw new AccountingMappingIncompleteException("Transfer mapping key '{$key}' must be dynamic (is_dynamic) in laravel-accounting; otherwise it ignores the per-warehouse account and books its fixed account.");
+                }
+            }
+        }
     }
 
     public function post(Document $document, AccountingPostingData $data): ?string
@@ -45,6 +53,9 @@ final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccou
         $payload = $this->payload($document, $data);
         if ($payload === null) {
             return null;
+        }
+        if ($document->document_type === 'warehouse_transfer') {
+            $this->assertTransferLegsDiffer($payload['items']);
         }
         // Idempotent per source document: a retry or re-sync never creates a second journal.
         $existing = $this->gateway->findOriginalJournalId($payload['source_type'], $payload['source_id']);
@@ -90,6 +101,28 @@ final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccou
 
             return $find();
         });
+    }
+
+    /**
+     * Defence in depth at posting time (the mapping may have changed since validation): resolve each line's
+     * account as laravel-accounting will (payload account only for a dynamic key) and fail closed, leaving the
+     * error recorded for inventory:accounting:sync, when debit and credit end up on one account.
+     *
+     * @param list<array{mapping_key: string, amount: string, account_id: mixed}> $items
+     */
+    private function assertTransferLegsDiffer(array $items): void
+    {
+        if (! $this->gateway instanceof InspectsMappingKeys) {
+            return;
+        }
+        $effective = [];
+        foreach ($items as $item) {
+            $mapping = $this->gateway->mappingKey($item['mapping_key']);
+            $effective[] = (string) ($mapping === null || ($mapping['is_dynamic'] && $item['account_id'] !== null) ? $item['account_id'] : $mapping['account_id']);
+        }
+        if (count(array_unique($effective)) <= 1) {
+            throw new \RuntimeException('Transfer journal not posted: both legs would book account ' . ($effective[0] ?? '') . ' although the warehouses map to different inventory accounts; make the warehouse_transfer mapping keys dynamic.');
+        }
     }
 
     /**

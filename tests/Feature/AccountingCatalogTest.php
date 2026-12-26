@@ -23,6 +23,7 @@ function createAccountingCatalogFixture(string $prefix): void
         $table->string('mapping_name', 200);
         $table->enum('position', ['D', 'K']);
         $table->uuid('account_id')->nullable();
+        $table->boolean('is_dynamic')->default(false);
         $table->boolean('is_required')->default(true);
         $table->timestamps();
         $table->foreign('service_id')->references('id')->on($prefix . 'services')->cascadeOnDelete();
@@ -44,5 +45,7 @@ test('accounting catalog reads the real services / service_accounts shape with t
 
     expect($catalog->missingServiceCodes(['STOCK_TRANSFER', 'PURCHASE_CREDIT', 'UNKNOWN']))->toBe(['UNKNOWN'])
         ->and($catalog->hasAccountMappings('STOCK_TRANSFER'))->toBeTrue()
-        ->and($catalog->hasAccountMappings('PURCHASE_CREDIT'))->toBeFalse();
+        ->and($catalog->hasAccountMappings('PURCHASE_CREDIT'))->toBeFalse()
+        ->and($catalog->mappingKey('stock_transfer_inventory_d'))->toBe(['is_dynamic' => false, 'account_id' => null])
+        ->and($catalog->mappingKey('missing_key'))->toBeNull();
 })->with(['acc_', 'custom_']);

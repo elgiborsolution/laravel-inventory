@@ -466,7 +466,10 @@ For atomic standard FIFO warehouse transfers and exact-cost corrections, see
 Accounting and Approval bridges: they pause only for a configured approval workflow, a transfer
 journals only between different warehouse inventory accounts
 (`inventory.accounting.warehouse_inventory_accounts`), and a reversal posts the reversal of the
-original journal. A rejected or cancelled reversal is terminal and does not block a new
+original journal. The reversal undoes the whole original journal, AP and tax lines included, and
+`tenantIdentity` is not passed on reversal: resolve the tenant before calling `reverse()`
+(see [Transfer and reversal](docs/TRANSFER_REVERSAL.md#accounting)). Transfer mapping keys must be
+dynamic; `inventory:accounting:validate` checks this. A rejected or cancelled reversal is terminal and does not block a new
 reversal request; only one pending or posted reversal per document is allowed.
 
 This is an unreleased development baseline. See the
