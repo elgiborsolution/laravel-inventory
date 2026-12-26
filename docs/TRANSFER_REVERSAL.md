@@ -1,9 +1,11 @@
 # Warehouse transfer and stock reversal
 
-`Inventory::transfer(TransferData $data)` moves standard stock between warehouses
-in one transaction. Each FIFO source layer produces an outbound ledger entry and
-an inbound entry with the same quantity and unit cost. The destination receives
-separate cost layers; costs are not averaged across transferred layers.
+`Inventory::transfer(TransferData $data)` moves stock between warehouses or racks
+in one transaction. Each line is issued at the source with the item's own costing method
+(FIFO/FEFO layers, Moving Average, Weighted Average on period or batch basis, the same
+value an issue takes). The destination then receives one cost layer per issued source
+layer at exactly the issued amount, keeping its batch. Value is conserved to 0.000001, and
+FIFO costs are not averaged across transferred layers.
 
 ```php
 use ESolution\Inventory\DTO\LineData;
@@ -30,11 +32,21 @@ $reversal = Inventory::reverse(new ReversalRequest(
 
 ## Supported scope
 
-- Transfer: active standard stock items, base UOM, no serial or batch tracking,
-  FIFO costing at warehouse scope; source and target warehouses must differ.
-  A kit line (since 4.1.0) moves its components with their own costing method,
-  carrying the exact issued value to the destination. Tracked components take
-  their batch/serials from the kit line meta `components` (see README Bundle/Kit).
+- Transfer (since 4.3.0): any active stock item, any costing method and costing scope
+  (warehouse or rack), any UOM for untracked items (tracked items use the base UOM).
+  The source rack is `LineData::$storageLocationId`, the target rack is the line meta
+  `target_storage_location_id`; each must belong to its warehouse. The target may be the
+  same warehouse when the racks differ.
+  - Batch: `batchId`, or meta `batches` `[{batch_id, qty}]` adding up to the line
+    quantity. Each batch moves with its own layers, is validated for issue (expiry, recall,
+    certificates per policy), and arrives as the same batch.
+  - Serial: meta `serial_ids` (or `serialId` for one unit), one per unit. Each serial must
+    be in stock at the source location, and its row moves to the target.
+  - Shortages, unknown serials or batches, and negative layers at the source are rejected.
+    A transfer never books negative stock. At the destination, arriving stock settles
+    negative layers exactly as a receipt does (same cost adjustment, exact value carried).
+  - A kit line moves its components through the same path. Tracked and rack components
+    come from the kit line meta `components` (see README Bundle/Kit).
 - Reversal: any costing method (FIFO/FEFO, Moving Average, Weighted Average), any
   costing scope (warehouse or rack), any UOM, and batch/serial-tracked lines. The
   reversal mirrors each original line (location, batch, serial) and restores the
@@ -56,8 +68,8 @@ $reversal = Inventory::reverse(new ReversalRequest(
   `reversal_of_id` and idempotency key (kept in `_cancelled_reversal` meta and `source_id`), so a new
   reversal request for the original is allowed. The unique `reversal_of_id` index and the original's
   row lock still allow only one active (pending or posted) reversal.
-- Accounting (since 4.2.0): see "Accounting" below. Unsupported movement policies,
-  costing methods, tracking, locations and cost overrides are rejected before committing effects.
+- Accounting (since 4.2.0): see "Accounting" below. Custom movement policies and cost
+  overrides are rejected before committing effects.
 - Reversal supports posted `purchase_receipt`, `positive_adjustment`,
   `goods_issue`, `negative_adjustment`, `scrap`, and `warehouse_transfer` documents.
   Reservation-linked fulfillment, custom line metadata, negative/adjusted cost
@@ -150,7 +162,7 @@ Without the dedicated database configuration, concurrency tests are skipped.
 
 Ikuti [konvensi hasil](SALES_PURCHASING_INTEGRATION.md#konvensi-contoh-dan-error).
 API facade menggunakan `TransferReversalService` secara internal. Persyaratan FIFO,
-warehouse scope, base UOM dan tracking pada Supported scope tetap berlaku; bridge Accounting/Approval didukung sejak 4.2.0.
+Supported scope di atas berlaku (sejak 4.3.0 semua item stock, metode costing, batch, serial dan rak); bridge Accounting/Approval didukung sejak 4.2.0.
 
 | DTO / parameter | Tipe / default | Fungsi |
 |---|---|---|

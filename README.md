@@ -311,8 +311,24 @@ additionalJournalLines: [
   ```
 
   A serial component gets one line per serial and cannot carry bonus quantity. A
-  batch component in a count is counted for that batch only. Serial components
-  cannot be counted through a kit; count them by serial.
+  batch component in a count is counted for that batch only. A serial component in a
+  count lists the counted serials (one per counted unit) and is counted like a direct
+  serial count (see *Count serials* below).
+- **Count serials (since 4.3.0):** a `stock_count`/`stock_opname` line for a
+  serial-tracked item lists the counted serials in meta `serial_ids`, one per counted
+  unit (`qty` = number of serials), at the line's warehouse or rack. At posting, the
+  serials in stock there but not counted are issued as count loss and get status `lost`.
+  Only a `lost` serial counted again is received as found, at the line's `unitCost` or
+  else the pool average. A sold, issued or reversed-away serial, an unknown serial, one
+  of another item, or one in stock elsewhere (transfer it instead) is rejected. A rack
+  count is refused while serials of the item have no rack in that warehouse; count them
+  at warehouse level, which covers every rack. `_stock_count` records
+  `missing_serial_ids` and `found_serial_ids`. The 4.3.0 migration marks existing
+  `issued` serials whose last movement was a count loss `lost`.
+
+  ```php
+  new LineData($itemId, $baseUomId, $warehouseId, 2, $rackId, meta: ['serial_ids' => [11, 14]]);
+  ```
 - **Transfers and destination references:** the transfer destination is a warehouse
   only (`TransferData::$targetWarehouseId`); there is no polymorphic destination
   reference. Link the business document (e.g. a transfer order) with
@@ -461,8 +477,19 @@ that violate them make the migration fail; fix them first.
 
 ## Development checks
 
-For atomic standard FIFO warehouse transfers and exact-cost corrections, see
-[Transfer and reversal](docs/TRANSFER_REVERSAL.md). Since 4.2.0 they work with the
+For atomic warehouse and rack transfers of any stock item and exact-cost corrections, see
+[Transfer and reversal](docs/TRANSFER_REVERSAL.md). Since 4.3.0 a transfer line takes any costing
+method and scope, batches, serials and racks:
+
+```php
+new LineData($itemId, $baseUomId, $sourceWarehouseId, 5, $sourceRackId, meta: [
+    'batches' => [['batch_id' => 70, 'qty' => 4], ['batch_id' => 71, 'qty' => 1]], // or batchId: 70
+    'target_storage_location_id' => $targetRackId,
+]);
+new LineData($itemId, $baseUomId, $sourceWarehouseId, 2, meta: ['serial_ids' => [11, 12]]); // or serialId: 11 for one unit
+```
+
+Since 4.2.0 they work with the
 Accounting and Approval bridges: they pause only for a configured approval workflow, a transfer
 journals only between different warehouse inventory accounts
 (`inventory.accounting.warehouse_inventory_accounts`), and a reversal posts the reversal of the

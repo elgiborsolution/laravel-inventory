@@ -69,6 +69,8 @@ try {
     [$first, $second] = array_pad(explode(':', (string) $argv[2], 2), 2, null);
     $document = match ($argv[1]) {
         'reverse' => $manager->reverse(new ReversalRequest((int) $first, 'Concurrent cancellation')),
+        'serial-transfer' => $manager->transfer(new TransferData(1, 2, '2026-09-30', 'SN-TR-' . $first, [new LineData(1, 1, 1, 1, serialId: (int) $first)])),
+        'serial-issue' => $manager->post(new DocumentData('goods_issue', 1, '2026-09-30', [new LineData(1, 1, 1, 1, serialId: (int) $first)], externalId: 'SN-GI-' . $first)),
         'reverse-key' => $manager->reverse(new ReversalRequest((int) $first, 'Concurrent cancellation ' . $second, (string) $second)),
         'kit-transfer' => $manager->transfer(new TransferData(1, 2, '2026-09-30', (string) $first, [new LineData(10, 1, 1, (float) $second)])),
         'kit' => $manager->post(new DocumentData('goods_issue', 1, '2026-09-30', [new LineData(10, 1, 1, (float) $second)], externalId: $first)),

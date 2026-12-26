@@ -54,3 +54,21 @@ it('lets only one of two concurrent reversal requests with different keys become
         ->and(Document::where('reversal_of_id', $transfer->id)->count())->toBe(1)
         ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('5.000000');
 });
+
+it('lets only one of a serial transfer and an issue of the same serial win', function (): void {
+    DB::table('inv_items')->where('id', 1)->update(['tracking' => json_encode(['serial_required_on_issue' => true])]);
+    \ESolution\Inventory\Models\Serial::create(['id' => 1, 'item_id' => 1, 'serial_no' => 'SN-RACE', 'status' => 'in_stock']);
+    app(InventoryManager::class)->post(new \ESolution\Inventory\DTO\DocumentData('purchase_receipt', 1, '2026-09-29', [new LineData(1, 1, 1, 1, unitCost: 10, serialId: 1)], 'GR-SN-RACE'));
+
+    $results = concurrentStockOperations([['serial-transfer', 1], ['serial-issue', 1]]);
+    $serial = \ESolution\Inventory\Models\Serial::query()->findOrFail(1);
+    $outs = \ESolution\Inventory\Models\StockLedger::query()->where('direction', 'out')
+        ->whereIn('document_line_id', \ESolution\Inventory\Models\DocumentLine::query()->select('id')->where('serial_id', 1))->count();
+
+    expect(count(array_filter($results, fn($result) => isset($result['id']))))->toBe(1)
+        ->and(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(1)
+        ->and($outs)->toBe(1)
+        ->and(isset($results[0]['id'])
+            ? [$serial->status, (int) $serial->warehouse_id] === ['in_stock', 2]
+            : $serial->status === 'issued')->toBeTrue();
+});

@@ -323,7 +323,7 @@ final class KitService
             return [['qty' => $qty, 'bonus' => $bonus, 'batch_id' => $batchId, 'serial_id' => null, 'total' => $total]];
         }
         if (Decimal::cmp($bonus, 0) !== 0 || Decimal::cmp($qty, count($serials)) !== 0) {
-            throw new \DomainException("Kit component {$itemId} needs one serial per unit: {$qty} units, " . count($serials) . ' serial(s), no bonus.');
+            throw new \DomainException("Item {$itemId} needs one serial per unit: {$qty} units, " . count($serials) . ' serial(s), no bonus.');
         }
         $slices = [];
         $allocated = '0';

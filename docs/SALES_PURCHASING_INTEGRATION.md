@@ -234,9 +234,12 @@ nol tidak membuat ledger/jurnal. Audit hitungan tersimpan pada metadata line
 menjadi besar mutasi absolut. Retry externalId yang sama tidak menghitung ulang.
 
 Dukungan saat ini: stock tanpa tracking, base UOM, tanpa bonus/custom movement
-policy. Jangan campurkan hitungan total gudang dan rak untuk item yang sama atau
-mengulang item/lokasi dalam satu dokumen. Batch/serial count dan pembekuan sesi
-opname belum disediakan. Host memastikan hitungan tidak kedaluwarsa selama approval.
+policy, serta serial count (sejak 4.3.0): line item serial-tracked membawa meta
+`serial_ids` (satu serial per unit yang dihitung). Serial di lokasi yang tidak dihitung
+dikeluarkan sebagai selisih kurang, serial dikenal yang tidak in stock diterima kembali,
+serial tak dikenal atau in stock di tempat lain ditolak (lihat README). Jangan campurkan
+hitungan total gudang dan rak untuk item yang sama atau mengulang item/lokasi dalam satu
+dokumen. Batch count langsung dan pembekuan sesi opname belum disediakan. Host memastikan hitungan tidak kedaluwarsa selama approval.
 Dokumen opname lama yang sudah posted tidak otomatis dikonversi menjadi adjustment.
 
 ### Returns, accounting, and compatibility
