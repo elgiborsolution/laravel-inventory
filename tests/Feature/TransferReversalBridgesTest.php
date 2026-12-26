@@ -1,0 +1,203 @@
+<?php
+
+use ESolution\Inventory\Bridges\ExternalAccountingBridge;
+use ESolution\Inventory\Bridges\ExternalApprovalBridge;
+use ESolution\Inventory\Bridges\Support\MappingKeyGuard;
+use ESolution\Inventory\Bridges\Support\ServiceCodeResolver;
+use ESolution\Inventory\Contracts\AccountingBridge;
+use ESolution\Inventory\Contracts\AccountingJournalGateway;
+use ESolution\Inventory\Contracts\ApprovalBridge;
+use ESolution\Inventory\DTO\DocumentData;
+use ESolution\Inventory\DTO\LineData;
+use ESolution\Inventory\DTO\ReversalRequest;
+use ESolution\Inventory\DTO\TransferData;
+use ESolution\Inventory\Models\Document;
+use ESolution\Inventory\Models\Serial;
+use ESolution\Inventory\Models\StockLedger;
+use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Services\PostingEngine;
+use ESolution\Inventory\Tests\Fakes\FakeAccountingJournalGateway;
+use ESolution\Inventory\Tests\Fakes\FakeApprovalWorkflowGateway;
+use Illuminate\Support\Facades\DB;
+
+beforeEach(function (): void {
+    $this->installInventorySchema();
+    DB::table('inv_organizations')->insert(['id' => 2, 'type' => 'warehouse', 'code' => 'BRANCH', 'name' => 'Branch']);
+    config([
+        'inventory.accounting.service_code_map.warehouse_transfer' => 'STOCK_TRANSFER',
+        'inventory.accounting.document_mapping_keys.warehouse_transfer' => [
+            'inventory_debit' => 'stock_transfer_inventory_d', 'inventory_credit' => 'stock_transfer_inventory_k',
+        ],
+    ]);
+});
+
+function bridgeAccounting(): FakeAccountingJournalGateway
+{
+    $gateway = new FakeAccountingJournalGateway();
+    config(['inventory.accounting.enabled' => true]);
+    app()->instance(AccountingJournalGateway::class, $gateway);
+    app()->instance(AccountingBridge::class, new ExternalAccountingBridge($gateway, app(ServiceCodeResolver::class), app(MappingKeyGuard::class)));
+    app()->forgetInstance(PostingEngine::class);
+    app()->forgetInstance(InventoryManager::class);
+
+    return $gateway;
+}
+
+function bridgeApproval(): FakeApprovalWorkflowGateway
+{
+    $gateway = new FakeApprovalWorkflowGateway();
+    app()->instance(ApprovalBridge::class, new ExternalApprovalBridge($gateway));
+    app()->forgetInstance(PostingEngine::class);
+    app()->forgetInstance(InventoryManager::class);
+
+    return $gateway;
+}
+
+function bridgeReceipt(string $key = 'GR-1', ?int $serialId = null): Document
+{
+    return app(InventoryManager::class)->post(new DocumentData('purchase_receipt', 1, '2026-09-01', [
+        $serialId === null ? new LineData(1, 1, 1, 3, totalCost: '100') : new LineData(1, 1, 1, 1, unitCost: 5, serialId: $serialId),
+    ], $key, additionalJournalLines: [['mapping_key' => 'purchase_credit_ap_k', 'amount' => $serialId === null ? '100' : '5']]));
+}
+
+function bridgeTransfer(string $key = 'TR-1', int|float|string $qty = 3): Document
+{
+    return app(InventoryManager::class)->transfer(new TransferData(1, 2, '2026-09-02', $key, [new LineData(1, 1, 1, $qty)]));
+}
+
+it('posts one balanced transfer journal when the warehouses use different inventory accounts', function (): void {
+    $gateway = bridgeAccounting();
+    config(['inventory.accounting.warehouse_inventory_accounts' => [1 => 'ACC-INV-1', 2 => 'ACC-INV-2']]);
+    bridgeReceipt();
+    $transfer = bridgeTransfer()->refresh();
+
+    $payload = end($gateway->posts)['payload'];
+    expect($payload['service_code'])->toBe('STOCK_TRANSFER')
+        ->and($payload['source_id'])->toBe((string) $transfer->id)
+        ->and($payload['items'])->toEqual([
+            ['mapping_key' => 'stock_transfer_inventory_d', 'amount' => '100.000000', 'account_id' => 'ACC-INV-2'],
+            ['mapping_key' => 'stock_transfer_inventory_k', 'amount' => '100.000000', 'account_id' => 'ACC-INV-1'],
+        ])
+        ->and($transfer->accounting_journal_id)->toBe('journal-2')
+        ->and($transfer->accounting_error)->toBeNull();
+});
+
+it('records a transfer between warehouses on the same inventory account as not requiring a journal', function (): void {
+    $gateway = bridgeAccounting();
+    config(['inventory.accounting.warehouse_inventory_accounts' => ['default' => 'ACC-INV']]);
+    bridgeReceipt();
+    $transfer = bridgeTransfer()->refresh();
+
+    expect($gateway->posts)->toHaveCount(1)
+        ->and($transfer->accounting_synced_at)->not->toBeNull()
+        ->and($transfer->accounting_journal_id)->toBeNull();
+});
+
+it('rejects a transfer whose warehouse has no inventory account while the other has one', function (): void {
+    bridgeAccounting();
+    config(['inventory.accounting.warehouse_inventory_accounts' => [1 => 'ACC-INV-1']]);
+    bridgeReceipt();
+
+    expect(fn() => bridgeTransfer())->toThrow(ESolution\Inventory\Exceptions\AccountingMappingIncompleteException::class, 'warehouse 2')
+        ->and(Document::query()->where('document_type', 'warehouse_transfer')->count())->toBe(0);
+});
+
+it('records a failed transfer journal and posts it once on retry', function (): void {
+    $gateway = bridgeAccounting();
+    config(['inventory.accounting.warehouse_inventory_accounts' => [1 => 'ACC-INV-1', 2 => 'ACC-INV-2']]);
+    bridgeReceipt();
+    $gateway->postException = new RuntimeException('accounting down');
+    $transfer = bridgeTransfer()->refresh();
+
+    expect($transfer->status->value)->toBe('posted')
+        ->and($transfer->accounting_error)->toBe('accounting down')
+        ->and($transfer->accounting_synced_at)->toBeNull();
+
+    $gateway->postException = null;
+    $this->artisan('inventory:accounting:sync')->assertSuccessful();
+    $this->artisan('inventory:accounting:sync')->assertSuccessful();
+
+    expect($transfer->refresh()->accounting_journal_id)->toBe('journal-2')
+        ->and($gateway->posts)->toHaveCount(2);
+});
+
+it('posts a transfer when approval-flow is installed but no transfer workflow is configured', function (): void {
+    $approval = bridgeApproval();
+    bridgeReceipt();
+    $transfer = bridgeTransfer();
+
+    expect($transfer->status->value)->toBe('posted')
+        ->and(collect($approval->checks)->pluck('module')->all())->toContain('warehouse_transfer');
+});
+
+it('pauses a transfer for a configured approval workflow and posts it on approval', function (): void {
+    bridgeReceipt();
+    $approval = bridgeApproval();
+    $approval->requireApproval();
+    $transfer = bridgeTransfer();
+
+    expect($transfer->status->value)->toBe('waiting_approval')
+        ->and(StockLedger::query()->whereIn('document_line_id', $transfer->lines()->select('id'))->count())->toBe(0)
+        ->and(bridgeTransfer()->id)->toBe($transfer->id);
+
+    $transfer->forceFill(['approval_status' => 'approved'])->save();
+
+    expect($transfer->refresh()->status->value)->toBe('posted')
+        ->and(app(InventoryManager::class)->availability(1, 2)->onHandQty)->toBe('3.000000');
+});
+
+it('pauses a reversal for a configured approval workflow and reverses on approval', function (): void {
+    $receipt = bridgeReceipt();
+    $approval = bridgeApproval();
+    $approval->requireApproval();
+    $reversal = app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'wrong supplier'));
+
+    expect($reversal->status->value)->toBe('waiting_approval')
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('3.000000');
+
+    $reversal->forceFill(['approval_status' => 'approved'])->save();
+
+    expect($reversal->refresh()->status->value)->toBe('posted')
+        ->and($receipt->refresh()->status->value)->toBe('reversed')
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('0.000000');
+});
+
+it('reverses the original journal through the accounting reversal API, leaving the original untouched', function (): void {
+    $gateway = bridgeAccounting();
+    $receipt = bridgeReceipt()->refresh();
+    $reversal = app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'wrong supplier'))->refresh();
+
+    expect($gateway->reversals)->toHaveCount(1)
+        ->and($gateway->reversals[0]['journal_id'])->toBe($receipt->accounting_journal_id)
+        ->and($reversal->accounting_journal_id)->toBe('reversal-of-' . $receipt->accounting_journal_id)
+        ->and($receipt->refresh()->accounting_journal_id)->toBe('journal-1')
+        ->and($gateway->posts)->toHaveCount(1);
+
+    // Idempotent re-sync: no second accounting reversal.
+    expect(app(InventoryManager::class)->syncAccounting($reversal->id))->toBe($reversal->accounting_journal_id)
+        ->and($gateway->reversals)->toHaveCount(1);
+});
+
+it('requires the original journal to settle before a reversal', function (): void {
+    $gateway = bridgeAccounting();
+    $gateway->postException = new RuntimeException('accounting down');
+    $receipt = bridgeReceipt();
+
+    expect(fn() => app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'wrong supplier')))
+        ->toThrow(DomainException::class, 'inventory:accounting:sync')
+        ->and(Document::query()->where('document_type', 'reversal')->count())->toBe(0);
+
+    $gateway->postException = null;
+    app(InventoryManager::class)->syncAccounting($receipt->id);
+    $reversal = app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'wrong supplier'))->refresh();
+
+    expect($reversal->accounting_journal_id)->toBe('reversal-of-journal-1');
+});
+
+it('rejects receiving a serial that is already in stock', function (): void {
+    Serial::create(['id' => 1, 'item_id' => 1, 'serial_no' => 'SN-1', 'status' => 'in_stock']);
+    bridgeReceipt('GR-SN-1', 1);
+
+    expect(fn() => bridgeReceipt('GR-SN-1-AGAIN', 1))->toThrow(DomainException::class, 'already in stock')
+        ->and(Serial::query()->findOrFail(1)->warehouse_id)->toBe(1);
+});

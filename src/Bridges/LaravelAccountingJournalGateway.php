@@ -3,11 +3,12 @@
 namespace ESolution\Inventory\Bridges;
 
 use ESolution\Inventory\Contracts\AccountingJournalGateway;
+use ESolution\Inventory\Contracts\FindsReversalJournal;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
-final class LaravelAccountingJournalGateway implements AccountingJournalGateway
+final class LaravelAccountingJournalGateway implements AccountingJournalGateway, FindsReversalJournal
 {
     private const JOURNAL_SERVICE = 'ESolution\\LaravelAccounting\\Services\\JournalService';
 
@@ -41,6 +42,17 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway
             ->where('source_type', $sourceType)
             ->where('source_id', (string) $sourceId)
             ->where('is_reversal', false)
+            ->value('id');
+
+        return $id === null ? null : (string) $id;
+    }
+
+    public function findReversalJournalId(string $journalId): ?string
+    {
+        $id = DB::connection(config('inventory.accounting.connection'))
+            ->table(config('accounting.table_prefix', 'acc_') . 'journal_entries')
+            ->where('reversal_of_id', $journalId)
+            ->where('is_reversal', true)
             ->value('id');
 
         return $id === null ? null : (string) $id;

@@ -3,10 +3,11 @@
 namespace ESolution\Inventory\Tests\Fakes;
 
 use ESolution\Inventory\Contracts\AccountingJournalGateway;
+use ESolution\Inventory\Contracts\FindsReversalJournal;
 use RuntimeException;
 use Throwable;
 
-final class FakeAccountingJournalGateway implements AccountingJournalGateway
+final class FakeAccountingJournalGateway implements AccountingJournalGateway, FindsReversalJournal
 {
     /** @var list<array{payload: array<string, mixed>, tenant: mixed}> */
     public array $posts = [];
@@ -46,6 +47,11 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
         }
 
         $this->reversals[] = ['journal_id' => $journalId, 'reason' => $reason, 'tenant' => $tenantIdentity];
+    }
+
+    public function findReversalJournalId(string $journalId): ?string
+    {
+        return in_array($journalId, array_column($this->reversals, 'journal_id'), true) ? 'reversal-of-' . $journalId : null;
     }
 
     public function findOriginalJournalId(string $sourceType, int|string $sourceId): ?string

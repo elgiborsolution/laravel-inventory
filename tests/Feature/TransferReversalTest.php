@@ -116,11 +116,9 @@ it('protects reservations when transferring and reversing receipts', function ()
     expect($manager->availability(1, 1)->onHandQty)->toBe('5.000000');
 });
 
-it('fails closed for unsupported costing and bridges', function (): void {
+it('fails closed for unsupported costing', function (): void {
     $this->postReceipt();
-    config(['inventory.accounting.enabled' => true]);
-    expect(fn() => app(InventoryManager::class)->transfer(tentTransfer()))->toThrow(DomainException::class);
-    config(['inventory.accounting.enabled' => false, 'inventory.costing.default_method' => 'moving_average']);
+    config(['inventory.costing.default_method' => 'moving_average']);
     expect(fn() => app(InventoryManager::class)->transfer(tentTransfer()))->toThrow(DomainException::class);
     expect(Document::count())->toBe(1);
 });

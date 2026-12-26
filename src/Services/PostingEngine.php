@@ -287,18 +287,32 @@ final class PostingEngine
             'posting_completed_at' => now(),
         ])->save();
 
+        $accountingData = $this->validatedAccounting($document);
+        DocumentPosted::dispatchAfterCommit($document->refresh()->load('lines'));
+        $this->queueAccounting($document, $accountingData);
+    }
+
+    /**
+     * @internal Accounting data of a just-posted document, validated inside the transaction so bad configuration
+     * still rolls the posting back (also used by transfers and reversals).
+     */
+    public function validatedAccounting(Document $document): ?AccountingPostingData
+    {
         $accountingData = $this->accountingData($document);
-        if ($accountingData !== null) {
-            // Validate mappings inside the transaction so bad configuration still rolls the posting back.
-            if ($this->accounting instanceof ValidatesAccountingPosting) {
-                $this->accounting->validate($document, $accountingData);
-            }
+        if ($accountingData !== null && $this->accounting instanceof ValidatesAccountingPosting) {
+            $this->accounting->validate($document, $accountingData);
         }
 
-        DocumentPosted::dispatchAfterCommit($document->refresh()->load('lines'));
-        // The journal may live on another connection: post it only once inventory has committed,
-        // so a deadlock retry or rollback can never leave an orphan or duplicate journal.
-        // A failure is recorded on the document (not thrown) so other after-commit callbacks still run.
+        return $accountingData;
+    }
+
+    /**
+     * @internal Post the journal once inventory has committed: the journal may live on another connection, so a
+     * deadlock retry or rollback can never leave an orphan or duplicate journal. A failure is recorded on the
+     * document (not thrown) so other after-commit callbacks still run; inventory:accounting:sync retries it.
+     */
+    public function queueAccounting(Document $document, ?AccountingPostingData $accountingData): void
+    {
         $document->getConnection()->afterCommit(function () use ($document, $accountingData): void {
             try {
                 $this->postAccounting($document, $accountingData);
@@ -363,7 +377,10 @@ final class PostingEngine
             totalCost: StockLedger::query()
                 ->whereIn('document_line_id', $document->lines()->select('id'))
                 ->sum('amount'),
-            direction: $this->documentTypes->get($document->document_type)->direction,
+            // Transfers and reversals are not registered document types; their journals are built by type.
+            direction: $this->documentTypes->has($document->document_type)
+                ? $this->documentTypes->get($document->document_type)->direction
+                : (string) $document->document_type,
             additionalJournalLines: (array) ($context['additional_journal_lines'] ?? []),
             serviceCode: isset($context['service_code']) ? (string) $context['service_code'] : null,
             tenantIdentity: $context['tenant_identity'] ?? null,
@@ -696,6 +713,15 @@ final class PostingEngine
         }
         $serial = Serial::query()->lockForUpdate()->findOrFail($line->serial_id);
         $fields = ['status', 'warehouse_id', 'storage_location_id'];
+        if ($direction === 'in') {
+            // Net quantity of this serial on other posted lines: positive means it is already in stock somewhere
+            // (a transfer-in follows its own issue, so it nets to zero).
+            [$held] = StockLedger::signedTotals(StockLedger::query()->where('document_line_id', '!=', $line->getKey())
+                ->whereIn('document_line_id', DocumentLine::query()->select('id')->where('serial_id', $line->serial_id)));
+            if (Decimal::cmp($held, 0) > 0) {
+                throw new \DomainException("Line {$line->line_no}: serial {$serial->serial_no} is already in stock (warehouse {$serial->warehouse_id}); issue or transfer it instead of receiving it again.");
+            }
+        }
         if ($direction === 'out' && ($serial->status !== 'in_stock' || (int) $serial->warehouse_id !== (int) $line->warehouse_id
             || ($serial->storage_location_id !== null && (int) $serial->storage_location_id !== (int) $line->storage_location_id))) {
             throw new \DomainException("Line {$line->line_no}: serial is unavailable at the requested location.");
