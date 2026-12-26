@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [4.3.0] - 2026-12-27
+## [4.3.0] - 2026-12-26
 
 ### Added
 - `transfer()` accepts every stock item. Batch-tracked lines name a batch (`batchId`) or several
