@@ -94,8 +94,8 @@ final class TransferReversalService
                         throw new \DomainException('Transfer requires untracked positive cost layers.');
                     }
                     $qty = Decimal::min($remaining, $layer->remaining_qty);
-                    // The destination receives exactly the value consumed at the source; emptying a layer takes its remaining value.
-                    $amount = Decimal::cmp($qty, $layer->remaining_qty) === 0 ? $layer->remainingValue() : Decimal::mul($qty, $layer->unit_cost);
+                    // The destination receives exactly the value consumed at the source.
+                    $amount = $layer->sliceValue($qty);
                     $layer->remaining_qty = Decimal::sub($layer->remaining_qty, $qty);
                     $layer->save();
                     $target = CostLayer::create([

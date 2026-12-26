@@ -11,7 +11,6 @@ use ESolution\Inventory\Contracts\MovementPolicyRegistry;
 use ESolution\Inventory\Contracts\OwnershipNeutralMovementPolicy;
 use ESolution\Inventory\Contracts\ValidatesAccountingPosting;
 use ESolution\Inventory\Drivers\Costing\MovingAverageDriver;
-use ESolution\Inventory\Drivers\Costing\WeightedAverageDriver;
 use ESolution\Inventory\DTO\AccountingPostingData;
 use ESolution\Inventory\DTO\ApprovalContext;
 use ESolution\Inventory\DTO\DocumentData;
@@ -630,20 +629,11 @@ final class PostingEngine
      * `period` = (opening balance before the period + receipts in the period up to the document date, excluding
      * reversals and reversed documents)
      * over the same quantities, period = the organization's inventory calendar row, else the calendar month;
-     * `batch` = weighted average of the open cost layers being consumed.
+     * (`batch` basis is priced in issue() from layerPool()).
      * Returned at the intermediate scale so issue amounts round once.
-     *
-     * @param list<array{id: int, qty: string, unit_cost: string}> $openLayers
      */
-    private function weightedAverageCost(DocumentLine $line, string $quantity, array $openLayers): ?string
+    private function weightedAverageCost(DocumentLine $line): ?string
     {
-        if (config('inventory.costing.weighted_average.basis', 'period') === 'batch') {
-            (new WeightedAverageDriver())->issue($openLayers, $quantity);
-            $layerQty = Decimal::sum(array_column($openLayers, 'qty'));
-            $layerValue = Decimal::sum(array_map(static fn(array $layer): string => Decimal::mul($layer['qty'], $layer['unit_cost'], Decimal::INTERMEDIATE_SCALE), $openLayers));
-
-            return Decimal::div($layerValue, $layerQty, Decimal::INTERMEDIATE_SCALE);
-        }
         $document = Document::query()->findOrFail($line->document_id);
         $trxDate = $document->trx_date->toDateString();
         $periodStart = DB::table('inv_inventory_calendars')
@@ -669,6 +659,20 @@ final class PostingEngine
         return Decimal::cmp($poolQty, 0) > 0
             ? Decimal::div(Decimal::add($openValue, $inValue), $poolQty, Decimal::INTERMEDIATE_SCALE)
             : null;
+    }
+
+    /**
+     * Remaining quantity and ledger value of the non-negative cost layers in scope, limited to the line's batch.
+     *
+     * @return array{string, string}
+     */
+    private function layerPool(DocumentLine $line, string $scopeType, ?int $scopeId): array
+    {
+        $layers = CostLayer::query()->where('item_id', $line->item_id)->where('scope_type', $scopeType)->where('scope_id', $scopeId)
+            ->where('is_negative', false)
+            ->when($line->batch_id !== null, fn(Builder $query) => $query->where('batch_id', $line->batch_id));
+
+        return [Decimal::of((clone $layers)->sum('remaining_qty') ?? 0), CostLayer::ledgerValue($layers)];
     }
 
     /** @return array{string, string} quantity and value as 6-decimal strings */
@@ -831,18 +835,17 @@ final class PostingEngine
                     throw new \DomainException('Average costing requires a non-negative inventory value.');
                 }
                 $poolCost = Decimal::cmp($balanceQty, 0) > 0 ? Decimal::div($balanceValue, $balanceQty, Decimal::INTERMEDIATE_SCALE) : '0';
-                if ($method === 'weighted_average') {
-                    $poolCost = $this->weightedAverageCost($line, $remaining, $layers->map(fn(CostLayer $layer): array => [
-                        'id' => (int) $layer->getKey(), 'qty' => Decimal::of($layer->remaining_qty), 'unit_cost' => $layer->exactUnitCost(),
-                    ])->all()) ?? $poolCost;
-                    // Batch basis: an issue that empties the open layers takes their remaining value, so they end at exactly 0.
-                    if (config('inventory.costing.weighted_average.basis', 'period') === 'batch'
-                        && Decimal::cmp(Decimal::sum($layers->pluck('remaining_qty')), $remaining) === 0) {
-                        $layersValue = Decimal::sum($layers->map(fn(CostLayer $layer): string => $layer->remainingValue()));
-                        if (Decimal::cmp($layersValue, 0) >= 0) {
-                            $issueValue ??= $layersValue;
-                        }
+                if ($method === 'weighted_average' && config('inventory.costing.weighted_average.basis', 'period') === 'batch') {
+                    // Batch basis: remaining value / remaining qty of the layers being consumed (the line's batch, if any).
+                    // The value covers closed layers too, so it always matches the quantity left and an emptying issue takes it all.
+                    [$layerQty, $layerValue] = $this->layerPool($line, $scopeType, $scopeId);
+                    if (Decimal::cmp($layerQty, 0) > 0 && Decimal::cmp($layerValue, 0) >= 0) {
+                        $poolCost = Decimal::div($layerValue, $layerQty, Decimal::INTERMEDIATE_SCALE);
+                        $issueValue ??= Decimal::cmp($layerQty, $remaining) === 0
+                            ? $layerValue : Decimal::min(Decimal::mul($remaining, $poolCost), $layerValue);
                     }
+                } elseif ($method === 'weighted_average') {
+                    $poolCost = $this->weightedAverageCost($line) ?? $poolCost;
                 }
                 // A finite positive stock pool is required even when FIFO negative stock is enabled.
                 (new MovingAverageDriver())->issue([['qty' => $balanceQty, 'unit_cost' => $poolCost]], $remaining);
@@ -859,9 +862,8 @@ final class PostingEngine
             }
 
             $taken = Decimal::min($remaining, $layer->remaining_qty);
-            // FIFO: a slice that empties its layer takes the layer's remaining value, so the layer ends at exactly 0.
-            $layerValue = $costing && $averageCost === null && Decimal::cmp($taken, $layer->remaining_qty) === 0
-                ? $layer->remainingValue() : null;
+            // FIFO: capped by the layer's remaining value; the slice that empties the layer takes exactly what is left.
+            $layerValue = $costing && $averageCost === null ? $layer->sliceValue($taken) : null;
             $layer->remaining_qty = Decimal::sub($layer->remaining_qty, $taken);
             $layer->save();
             $last = Decimal::cmp($taken, $remaining) === 0;
@@ -869,7 +871,9 @@ final class PostingEngine
             $bonus = $last ? Decimal::sub($bonusQuantity, $issuedBonus)
                 : Decimal::div(Decimal::mul($bonusQuantity, $taken, Decimal::INTERMEDIATE_SCALE), $totalQuantity);
             $unitCost = $costing ? ($averageCost ?? Decimal::of($layer->unit_cost)) : '0';
-            $amount = $last && $issueValue !== null ? Decimal::sub($issueValue, $issuedAmount) : ($layerValue ?? Decimal::mul($taken, $unitCost));
+            $amount = $last && $issueValue !== null
+                ? Decimal::max(Decimal::sub($issueValue, $issuedAmount), 0)
+                : ($layerValue ?? Decimal::mul($taken, $unitCost));
             $this->appendLedger($line, 'out', $taken, $unitCost, $layer->getKey(), $bonus, $amount);
             $issuedAmount = Decimal::add($issuedAmount, $amount);
             $issuedBonus = Decimal::add($issuedBonus, $bonus);

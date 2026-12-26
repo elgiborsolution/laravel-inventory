@@ -17,11 +17,15 @@ All notable changes to this project are documented here. The format follows
   were booked as 99.999999).
 - Kit receipt component shares sum exactly to the parent line total.
 - A FIFO issue that empties a cost layer takes the layer's remaining value, so consuming a whole layer
-  returns exactly what it was received at.
+  returns exactly what it was received at. FIFO slices never book a negative amount (sub-micro unit costs,
+  or layers skewed by earlier average costing).
 - Warehouse transfers carry the exact value consumed at the source to the destination, so the network
   value is conserved.
-- Batch-basis Weighted Average values open layers from their exact receipt amount, and an issue that
-  empties the open layers takes their remaining value (3 units for 100.000000 issued 1+1+1 sum to 100.000000).
+- Batch-basis Weighted Average left a batch at quantity 0 with a non-zero value when its layers had
+  different costs. It now prices an issue at the remaining value ÷ remaining quantity of the layers being
+  consumed (the line's batch, if any), and the issue that empties them takes the exact remainder. Values
+  are conserved, so after a partial issue the average no longer reverts to the open layers' receipt costs
+  (10 @ 40 + 10 @ 50, issue 5, then issue 10: 450.000000, previously 466.666667).
 
 ## [4.0.0] - 2026-12-25
 

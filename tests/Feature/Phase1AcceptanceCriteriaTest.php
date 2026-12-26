@@ -83,14 +83,14 @@ test('AC-01 Weighted Average uses the inventory calendar period when one is defi
     expect(ac01IssueAmount(ac01Post('goods_issue', '2026-09-15', 5, null, 'WA-CAL-GI-2')))->toBe(200000.0);
 });
 
-test('AC-01 Weighted Average batch basis averages the open cost layers', function (): void {
+test('AC-01 Weighted Average batch basis averages the remaining value of the layers being consumed', function (): void {
     config(['inventory.costing.default_method' => 'weighted_average', 'inventory.costing.weighted_average.basis' => 'batch']);
     ac01Post('purchase_receipt', '2026-09-01', 10, 40, 'WA-B-GR-1');
     ac01Post('purchase_receipt', '2026-09-02', 10, 50, 'WA-B-GR-2');
 
     expect(ac01IssueAmount(ac01Post('goods_issue', '2026-09-03', 5, null, 'WA-B-GI-1')))->toBe(225.0);
-    // Open layers are now 5 @ 40 and 10 @ 50 => 46.666667; Moving Average would give 45.
-    expect(ac01IssueAmount(ac01Post('goods_issue', '2026-09-04', 10, null, 'WA-B-GI-2')))->toBe(466.666667);
+    // Remaining value 900 - 225 = 675 over 15 => 45 (since 4.0.1: value is conserved, so the pool empties at exactly 0).
+    expect(ac01IssueAmount(ac01Post('goods_issue', '2026-09-04', 10, null, 'WA-B-GI-2')))->toBe(450.0);
 });
 
 test('AC-01 average methods reject an issue beyond on-hand stock even when negative stock is allowed', function (): void {

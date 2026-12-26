@@ -8,9 +8,9 @@ use ESolution\Inventory\Contracts\AccountingBridge;
 use ESolution\Inventory\Contracts\AccountingJournalGateway;
 use ESolution\Inventory\DTO\DocumentData;
 use ESolution\Inventory\DTO\LineData;
-use ESolution\Inventory\Models\CostLayer;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Services\InventoryManager;
+use ESolution\Inventory\Services\PostingEngine;
 use ESolution\Inventory\Tests\Fakes\FakeAccountingJournalGateway;
 use Illuminate\Support\Facades\DB;
 
@@ -243,16 +243,11 @@ test('explicit null mapping skips intra-company accounting call', function (): v
 });
 
 test('caller-selected sales service code must be allowed by project mapping', function (): void {
+    // Opening stock posted before the stub is bound, so only the issue reaches it.
+    app(InventoryManager::class)->post(new DocumentData('purchase_receipt', 1, '2026-09-01', [new LineData(1, 1, 1, 10, unitCost: 5)], 'AC2-SALES-GR'));
+    app()->forgetInstance(PostingEngine::class);
+    app()->forgetInstance(InventoryManager::class);
     $gateway = bindRealAccountingStub();
-    CostLayer::create([
-        'item_id' => 1,
-        'scope_type' => 'warehouse',
-        'scope_id' => 1,
-        'received_qty' => 10,
-        'remaining_qty' => 10,
-        'unit_cost' => 5,
-        'received_at' => now(),
-    ]);
 
     app(InventoryManager::class)->post(new DocumentData(
         type: 'goods_issue',
