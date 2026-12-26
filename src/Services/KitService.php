@@ -212,28 +212,58 @@ final class KitService
     }
 
     /**
-     * Caller tracking for a kit line's components, from its meta `components`: a list of
-     * `{item_id, batch_id?, serial_ids?}`. A component whose item requires a batch (`batch_required_on_receipt`)
-     * or serials (`serial_required_on_receipt`/`serial_required_on_issue`) must be listed.
+     * Caller options for a kit line's components, from its meta `components`: a list of
+     * `{item_id, batch_id?, serial_ids?}`, plus `source_storage_location_id`/`target_storage_location_id` on a
+     * transfer and `loose_qty` on a count in `add_to_loose` mode. A component whose item requires a batch
+     * (`batch_required_on_receipt`) or serials (`serial_required_on_receipt`/`serial_required_on_issue`) must be
+     * listed. A count line needs meta `mode`: `replace` (component count = kits x qty per kit) or `add_to_loose`
+     * (plus each component's counted `loose_qty`, required for every component).
      *
      * @param array<string, mixed> $meta
      * @param list<array{item: Item, per_kit: string, cost_share: string}> $components
-     * @return array<int, array{batch_id: ?int, serial_ids: list<int>}> keyed by component item id
+     * @param 'post'|'transfer'|'count' $context
+     * @return array<int, array{batch_id: ?int, serial_ids: list<int>, source_location_id: ?int, target_location_id: ?int, loose_qty: string}>
+     *         keyed by component item id
      */
-    public function componentTracking(int $kitItemId, array $meta, array $components): array
+    public function componentTracking(int $kitItemId, array $meta, array $components, string $context = 'post'): array
     {
+        $mode = $meta['mode'] ?? null;
+        if ($context === 'count' && ! in_array($mode, ['replace', 'add_to_loose'], true)) {
+            throw new \DomainException("Kit {$kitItemId} count line needs meta mode \"replace\" (components = counted kits x qty per kit) or \"add_to_loose\" (plus each component's counted loose_qty).");
+        }
+        if ($context !== 'count' && $mode !== null) {
+            throw new \DomainException('Kit line meta mode is only used on stock count lines.');
+        }
         $given = $meta['components'] ?? [];
         if (! is_array($given) || ! array_is_list($given)) {
             throw new \DomainException('Kit line meta "components" must be a list of {item_id, batch_id, serial_ids}.');
         }
+        $allowed = ['item_id', 'batch_id', 'serial_ids'];
+        if ($context === 'transfer') {
+            $allowed = [...$allowed, 'source_storage_location_id', 'target_storage_location_id'];
+        }
+        if ($mode === 'add_to_loose') {
+            $allowed[] = 'loose_qty';
+        }
         $componentIds = array_map(fn(array $component): int => (int) $component['item']->getKey(), $components);
+        $int = fn(array $entry, string $key) => isset($entry[$key]) ? filter_var($entry[$key], FILTER_VALIDATE_INT) : null;
         $tracking = [];
+        $hasLoose = [];
         foreach ($given as $entry) {
-            $itemId = is_array($entry) ? filter_var($entry['item_id'] ?? null, FILTER_VALIDATE_INT) : false;
-            $batchId = is_array($entry) && isset($entry['batch_id']) ? filter_var($entry['batch_id'], FILTER_VALIDATE_INT) : null;
-            $serialIds = is_array($entry) ? ($entry['serial_ids'] ?? []) : null;
-            if ($itemId === false || $batchId === false || ! is_array($serialIds) || ! array_is_list($serialIds)
-                || array_diff(array_keys($entry), ['item_id', 'batch_id', 'serial_ids']) !== []) {
+            if (! is_array($entry)) {
+                throw new \DomainException('Kit line meta "components" must be a list of {item_id, batch_id, serial_ids}.');
+            }
+            $unknown = array_diff(array_keys($entry), $allowed);
+            if ($unknown !== []) {
+                throw new \DomainException(in_array('source_storage_location_id', $unknown, true) || in_array('target_storage_location_id', $unknown, true)
+                    ? 'Component storage locations are only accepted on kit transfer lines.'
+                    : 'Kit line meta components accept only ' . implode(', ', $allowed) . '.');
+            }
+            $itemId = $int($entry, 'item_id');
+            $serialIds = $entry['serial_ids'] ?? [];
+            $options = ['batch_id' => $int($entry, 'batch_id'), 'source_location_id' => $int($entry, 'source_storage_location_id'),
+                'target_location_id' => $int($entry, 'target_storage_location_id')];
+            if ($itemId === null || $itemId === false || in_array(false, $options, true) || ! is_array($serialIds) || ! array_is_list($serialIds)) {
                 throw new \DomainException('Kit line meta "components" must be a list of {item_id, batch_id, serial_ids}.');
             }
             $serialIds = array_map(fn($id) => filter_var($id, FILTER_VALIDATE_INT), $serialIds);
@@ -246,7 +276,19 @@ final class KitService
             if (isset($tracking[$itemId])) {
                 throw new \DomainException("Kit component {$itemId} is listed twice in the kit line meta.");
             }
-            $tracking[$itemId] = ['batch_id' => $batchId, 'serial_ids' => $serialIds];
+            $loose = '0';
+            if (array_key_exists('loose_qty', $entry)) {
+                try {
+                    $loose = Decimal::of($entry['loose_qty']);
+                } catch (\DomainException) {
+                    $loose = '-1';
+                }
+                if (Decimal::cmp($loose, 0) < 0) {
+                    throw new \DomainException("Kit component {$itemId}: loose_qty must be a non-negative decimal.");
+                }
+            }
+            $hasLoose[$itemId] = array_key_exists('loose_qty', $entry);
+            $tracking[$itemId] = $options + ['serial_ids' => $serialIds, 'loose_qty' => $loose];
         }
         foreach ($components as $component) {
             $itemId = (int) $component['item']->getKey();
@@ -257,6 +299,9 @@ final class KitService
             if ((($policy['serial_required_on_receipt'] ?? false) || ($policy['serial_required_on_issue'] ?? false))
                 && ($tracking[$itemId]['serial_ids'] ?? []) === []) {
                 throw new \DomainException("Kit {$kitItemId} component {$itemId} requires serials: pass meta components [{item_id: {$itemId}, serial_ids: [...]}] on the kit line.");
+            }
+            if ($mode === 'add_to_loose' && ! ($hasLoose[$itemId] ?? false)) {
+                throw new \DomainException("Kit {$kitItemId} count in add_to_loose mode needs loose_qty for component {$itemId} (0 if none).");
             }
         }
 

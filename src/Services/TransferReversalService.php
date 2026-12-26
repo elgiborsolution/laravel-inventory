@@ -18,6 +18,7 @@ use ESolution\Inventory\Models\CostLayer;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\Item;
+use ESolution\Inventory\Models\Serial;
 use ESolution\Inventory\Models\StockLedger;
 use ESolution\Inventory\Support\Decimal;
 use Illuminate\Support\Facades\DB;
@@ -148,6 +149,7 @@ final class TransferReversalService
             $this->lockItems($itemIds);
             $original = Document::query()->lockForUpdate()->findOrFail($request->documentId);
             app(StockLockService::class)->lockWarehouses($original->lines()->pluck('warehouse_id')->all());
+            $this->engine->lockSerials($original->lines()->pluck('serial_id')->all());
             $existing = Document::query()->where('reversal_of_id', $original->id)->lockForUpdate()->first();
             if ($existing !== null) {
                 return $this->retry($existing, $hash);
@@ -193,7 +195,7 @@ final class TransferReversalService
             }
             foreach (DocumentLine::query()->where('document_id', $original->id)->orderBy('line_no')->get() as $oldLine) {
                 $meta = (array) ($oldLine->meta ?? []);
-                if (array_diff(array_keys($meta), ['_kit', '_kit_cost', '_total_cost', 'components']) !== []) {
+                if (array_diff(array_keys($meta), ['_kit', '_kit_cost', '_total_cost', '_serial', 'components']) !== []) {
                     throw new \DomainException('Reversal of custom line metadata is not supported.');
                 }
                 if (Item::query()->whereKey($oldLine->item_id)->value('item_type') === 'kit') {
@@ -232,10 +234,29 @@ final class TransferReversalService
                     );
                 }
             }
+            $this->restoreSerials($original);
             $this->workflow->transition($original, DocumentStatus::REVERSED);
 
             return $this->finish($document);
         }, 3);
+    }
+
+    /** Undo the serial moves of $original in reverse line order (rows already locked), refusing if a serial moved since. */
+    private function restoreSerials(Document $original): void
+    {
+        $lines = DocumentLine::query()->where('document_id', $original->id)->whereNotNull('serial_id')->orderByDesc('line_no')->get();
+        foreach ($lines as $line) {
+            $state = $line->meta['_serial'] ?? null;
+            if (! is_array($state)) {
+                continue;
+            }
+            $serial = Serial::query()->findOrFail($line->serial_id);
+            $current = $serial->only(['status', 'warehouse_id', 'storage_location_id']);
+            if (array_map('strval', $current) != array_map('strval', (array) $state['after'])) {
+                throw new \DomainException("Serial {$serial->serial_no} has moved since this document; reverse dependent movements first.");
+            }
+            $serial->forceFill((array) $state['before'])->save();
+        }
     }
 
     /**
@@ -291,7 +312,15 @@ final class TransferReversalService
         }
         $kitBaseQty = $kit->toBaseQty($kitQty, $input->uomId);
         $components = $this->kits->components((int) $kit->getKey());
-        $tracking = $this->kits->componentTracking((int) $kit->getKey(), $input->meta, $components);
+        $tracking = $this->kits->componentTracking((int) $kit->getKey(), $input->meta, $components, 'transfer');
+        foreach ($tracking as $itemId => $options) {
+            foreach (['source_location_id' => $input->warehouseId, 'target_location_id' => $targetWarehouseId] as $key => $warehouseId) {
+                if ($options[$key] !== null && ! DB::table('inv_storage_locations')->where('id', $options[$key])->where('organization_id', $warehouseId)->exists()) {
+                    throw new \DomainException("Kit component {$itemId}: storage location {$options[$key]} does not belong to warehouse {$warehouseId}.");
+                }
+            }
+        }
+        $this->engine->lockSerials(array_merge([], ...array_column($tracking, 'serial_ids')));
         $parent = DocumentLine::create([
             'document_id' => $document->id, 'line_no' => $lineNo, 'item_id' => $input->itemId, 'uom_id' => $input->uomId,
             'warehouse_id' => $input->warehouseId, 'qty' => $kitQty, 'qty_bonus' => 0, 'meta' => $input->meta === [] ? null : $input->meta,
@@ -305,15 +334,17 @@ final class TransferReversalService
             if (Decimal::cmp($this->availability->forItem((int) $item->getKey(), $input->warehouseId)->availableQty(), $qty) < 0) {
                 throw new \DomainException('Insufficient available stock for transfer or reversal.');
             }
-            foreach (KitService::componentSlices((int) $item->getKey(), $qty, '0', $tracking[(int) $item->getKey()] ?? null) as $slice) {
+            $options = $tracking[(int) $item->getKey()] ?? null;
+            foreach (KitService::componentSlices((int) $item->getKey(), $qty, '0', $options) as $slice) {
                 [$out, $in, $amount] = $this->engine->transferComponent($document, new LineData(
                     (int) $item->getKey(),
                     (int) $item->base_uom_id,
                     $input->warehouseId,
                     $slice['qty'],
+                    $options['source_location_id'] ?? null,
                     batchId: $slice['batch_id'],
                     serialId: $slice['serial_id'],
-                ), $targetWarehouseId, $lineNo);
+                ), $targetWarehouseId, $options['target_location_id'] ?? null, $lineNo);
                 $lineNo += 2;
                 foreach ([$out, $in] as $line) {
                     $line->meta = array_merge($line->meta ?? [], ['_kit' => $kitMeta + ['qty_per_kit' => $component['per_kit']]]);

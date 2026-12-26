@@ -10,12 +10,24 @@ All notable changes to this project are documented here. The format follows
   Weighted Average). Component qty is kit qty × qty per kit, rounded once, and the destination receives
   exactly the value issued at the source. The kit line gets no ledger rows. Component reservations and
   locks apply as for a plain transfer, and `reverse()` reverses the component lines.
-- Kit lines in stock counts: components are counted at counted kits × qty per kit, each with its own
-  variance. A component counted both directly and through a kit, or by two kits, is rejected as ambiguous.
+- Kit lines in stock counts: each component gets its own variance. The kit line meta `mode` is required:
+  `replace` counts components at counted kits × qty per kit. `add_to_loose` adds each component's counted
+  `loose_qty`, which is required for every component. A component counted both directly and through a kit,
+  or by two kits, is rejected as ambiguous.
+- Kit transfer components can carry `source_storage_location_id`/`target_storage_location_id`, which are
+  validated against their warehouses.
 - Batch/serial-tracked kit components: pass `meta: ['components' => [['item_id' => …, 'batch_id' => …] or
   ['item_id' => …, 'serial_ids' => […]]]]` on the kit line for issue, receipt, transfer and count. If a
   required entry is missing, the posting is rejected. A serial component gets one line per serial. Serial
-  components cannot be counted through a kit.
+  components cannot be counted through a kit. The idempotency hash canonicalises this meta: ids as strings,
+  `serial_ids` sorted, components ordered by item.
+
+### Fixed
+- Serial records now move with the stock. Postings (receipt, issue/sale, transfer including kits) update
+  the `inv_serials` row inside the transaction, with the row locked in id order: a receipt sets `in_stock`
+  at the line's warehouse/location, and an issue requires `in_stock` there and sets `issued`. `reverse()`
+  restores the previous state. Before, a serial could be issued twice, and after a transfer it could not
+  be issued at its new warehouse. Hosts that set serial status themselves should drop those writes.
 
 ## [4.0.1] - 2026-12-26
 

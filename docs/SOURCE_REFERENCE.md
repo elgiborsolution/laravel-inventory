@@ -68,7 +68,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `componentQty(string $perKit, string|int|float $kitBaseQty): string`
   - `reserve(int $kitItemId, string|int|float $kitQty, int $warehouseId, string $sourceType, string $sourceId): array`
   - `splitCost(string $total, array $components): array`
-  - `componentTracking(int $kitItemId, array $meta, array $components): array`
+  - `componentTracking(int $kitItemId, array $meta, array $components, string $context [optional]): array`
   - `componentSlices(int $itemId, string $qty, string $bonus, ?array $tracking, ?string $total [optional]): array`
   - `roundHalfUp(string $value, int $scale [optional]): string`
   - `decimal(string|int|float $value): string`
@@ -83,7 +83,8 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `post(ESolution\Inventory\DTO\DocumentData $data): ESolution\Inventory\Models\Document`
   - `resumeApproved(int $documentId): ESolution\Inventory\Models\Document`
   - `syncAccounting(int $documentId): ?string`
-  - `transferComponent(ESolution\Inventory\Models\Document $document, ESolution\Inventory\DTO\LineData $out, int $targetWarehouseId, int $lineNo): array`
+  - `transferComponent(ESolution\Inventory\Models\Document $document, ESolution\Inventory\DTO\LineData $out, int $targetWarehouseId, ?int $targetLocationId, int $lineNo): array`
+  - `lockSerials(array $serialIds): void`
 - [ESolution\Inventory\Services\ReorderService](../src/Services/ReorderService.php)
   - `check(): array`
 - [ESolution\Inventory\Services\ReservationService](../src/Services/ReservationService.php)
