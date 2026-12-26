@@ -47,8 +47,7 @@ Facade `ESolution\Inventory\Facades\Inventory` -> `Services\InventoryManager` (a
 | `reserveKit(int $kitItemId, int\|float\|string $kitQty, int $warehouseId, string $sourceType, string $sourceId): array` | Reserve kit components |
 | `kitAvailability(int $kitItemId, int $warehouseId): int` | Kits buildable from stock |
 
-Use these parameter names for named arguments; the `@method` tags on the facade docblock differ for
-`release`/`consume` (`$reservationId`, `$idempotencyKey`, `$documentLineId`) and are not callable by those names.
+Use these parameter names for named arguments (the facade `@method` tags match them).
 
 DTOs (`DTO\`), constructor parameters in order (`?` = nullable with default):
 - `DocumentData(string $type, int $organizationId, string $trxDate, array $lines, ?string $externalId, string $sourceType = 'inventory', ?string $sourceId, ?string $partyType, ?string $partyId, array $meta = [], array $additionalJournalLines = [], ?string $accountingServiceCode, mixed $tenantIdentity = null, string $approvalAction = 'create', array $approvalData = [], array $approvalMetadata = [], array $reservationConsumptions = [])`
