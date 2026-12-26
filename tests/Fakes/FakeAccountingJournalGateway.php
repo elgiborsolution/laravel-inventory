@@ -3,10 +3,12 @@
 namespace ESolution\Inventory\Tests\Fakes;
 
 use ESolution\Inventory\Contracts\AccountingJournalGateway;
+use ESolution\Inventory\Contracts\FindsReversalJournal;
+use ESolution\Inventory\Contracts\InspectsMappingKeys;
 use RuntimeException;
 use Throwable;
 
-final class FakeAccountingJournalGateway implements AccountingJournalGateway
+final class FakeAccountingJournalGateway implements AccountingJournalGateway, FindsReversalJournal, InspectsMappingKeys
 {
     /** @var list<array{payload: array<string, mixed>, tenant: mixed}> */
     public array $posts = [];
@@ -22,6 +24,9 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
     public array $lookupSequence = [];
 
     public bool $rejectDuplicateReversal = true;
+
+    /** @var array<string, array{is_dynamic: bool, account_id: ?string}> catalog rows; unlisted keys count as dynamic */
+    public array $mappingKeys = [];
 
     /** @var array<string, string> journal ids by "source_type#source_id", like acc_journal_entries */
     private array $journalsBySource = [];
@@ -46,6 +51,16 @@ final class FakeAccountingJournalGateway implements AccountingJournalGateway
         }
 
         $this->reversals[] = ['journal_id' => $journalId, 'reason' => $reason, 'tenant' => $tenantIdentity];
+    }
+
+    public function mappingKey(string $mappingKey): ?array
+    {
+        return $this->mappingKeys[$mappingKey] ?? ['is_dynamic' => true, 'account_id' => null];
+    }
+
+    public function findReversalJournalId(string $journalId): ?string
+    {
+        return in_array($journalId, array_column($this->reversals, 'journal_id'), true) ? 'reversal-of-' . $journalId : null;
     }
 
     public function findOriginalJournalId(string $sourceType, int|string $sourceId): ?string

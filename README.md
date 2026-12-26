@@ -462,8 +462,15 @@ that violate them make the migration fail; fix them first.
 ## Development checks
 
 For atomic standard FIFO warehouse transfers and exact-cost corrections, see
-[Transfer and reversal](docs/TRANSFER_REVERSAL.md). These operations currently
-support untracked stock with Accounting and Approval bridges disabled.
+[Transfer and reversal](docs/TRANSFER_REVERSAL.md). Since 4.2.0 they work with the
+Accounting and Approval bridges: they pause only for a configured approval workflow, a transfer
+journals only between different warehouse inventory accounts
+(`inventory.accounting.warehouse_inventory_accounts`), and a reversal posts the reversal of the
+original journal. The reversal undoes the whole original journal, AP and tax lines included, and
+`tenantIdentity` is not passed on reversal: resolve the tenant before calling `reverse()`
+(see [Transfer and reversal](docs/TRANSFER_REVERSAL.md#accounting)). Transfer mapping keys must be
+dynamic; `inventory:accounting:validate` checks this. A rejected or cancelled reversal is terminal and does not block a new
+reversal request; only one pending or posted reversal per document is allowed.
 
 This is an unreleased development baseline. See the
 [ecosystem installation and release runbook](docs/ECOSYSTEM_RELEASE.md),

@@ -39,3 +39,18 @@ it('returns one reversal for simultaneous cancellation requests', function (): v
         ->and(Document::where('reversal_of_id', $transfer->id)->count())->toBe(1)
         ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('5.000000');
 });
+
+it('lets only one of two concurrent reversal requests with different keys become active, also after a cancelled one', function (): void {
+    $transfer = app(InventoryManager::class)->transfer(new TransferData(1, 2, '2026-09-30', 'ORIGINAL-KEYS', [new LineData(1, 1, 1, 3)]));
+    $cancelled = Document::create([
+        'document_type' => 'reversal', 'organization_id' => 1, 'source_type' => 'inventory_reversal', 'source_id' => (string) $transfer->id,
+        'external_id' => 'REV-OLD', 'trx_date' => '2026-09-30', 'status' => 'waiting_approval', 'reversal_of_id' => $transfer->id, 'reversal_reason' => 'old',
+    ]);
+    app(\ESolution\Inventory\Services\WorkflowEngine::class)->transition($cancelled, \ESolution\Inventory\Enums\DocumentStatus::CANCELLED);
+
+    $results = concurrentStockOperations([['reverse-key', $transfer->id . ':REV-A'], ['reverse-key', $transfer->id . ':REV-B']]);
+    expect(count(array_filter($results, fn($result) => isset($result['id']))))->toBe(1)
+        ->and(count(array_filter($results, fn($result) => isset($result['rejected']))))->toBe(1)
+        ->and(Document::where('reversal_of_id', $transfer->id)->count())->toBe(1)
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('5.000000');
+});

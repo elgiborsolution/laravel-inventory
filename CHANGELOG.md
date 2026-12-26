@@ -3,6 +3,41 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.2.0] - 2026-12-26
+
+### Added
+- `transfer()` and `reverse()` work with the Accounting and Approval bridges. Approval pauses them
+  only when a workflow is configured for `warehouse_transfer` or `reversal`. If approval-flow is installed
+  but has no workflow for the type, they post directly. On approval `ResumeApprovedDocument` posts them.
+- Transfer journals: map warehouses with `inventory.accounting.warehouse_inventory_accounts`. A transfer
+  between different accounts posts one balanced journal: debit destination, credit source, exact
+  transferred value. Service `service_code_map.warehouse_transfer` (default `STOCK_TRANSFER`), roles
+  `inventory_debit`/`inventory_credit` in `document_mapping_keys.warehouse_transfer` (dynamic keys). Within
+  one account the transfer is recorded as synced with no journal.
+- Reversal journals: a reversal posts the reversal of the original journal through
+  `JournalService::reverse()`. It uses the same post-commit and `inventory:accounting:sync` retry path.
+  The optional `Contracts\FindsReversalJournal` gateway interface (implemented by the laravel-accounting
+  gateway) makes the retry idempotent. An original whose journal is pending or failed must be synced
+  before it can be reversed.
+- Transfer mapping keys must be dynamic (`is_dynamic`). Otherwise laravel-accounting ignores the
+  per-warehouse account. The in-transaction validation and `inventory:accounting:validate` reject
+  non-dynamic keys. At posting time, the optional `Contracts\InspectsMappingKeys` gateway check
+  refuses a new journal whose two legs would book one account and records the error. A re-sync of
+  an already journaled transfer returns the existing journal.
+- A reversal reverses the whole original journal, including AP and tax lines. `tenantIdentity` is not
+  passed to `JournalService::reverse()`: hosts must resolve the tenant before calling `reverse()`.
+- A config published before 4.2.0 gets the new nested defaults
+  (`service_code_map.warehouse_transfer` = `STOCK_TRANSFER`, `warehouse_inventory_accounts` = `[]`).
+  `mergeConfigFrom()` only merges top-level keys. A value the host sets, even `null`, still wins.
+- A rejected reversal is always cancelled (terminal). A cancelled reversal releases the original
+  (`reversal_of_id` and its idempotency key move to `_cancelled_reversal` meta), so the original can be
+  reversed again by a new request. Only one pending or posted reversal per document is allowed, enforced
+  by the unique `reversal_of_id` index and the original's row lock.
+
+### Fixed
+- Receiving a serial that is already in stock is rejected. It used to move the serial silently.
+  Transfers and reversals still move serials.
+
 ## [4.1.0] - 2026-12-27
 
 ### Added

@@ -7,11 +7,14 @@ use ESolution\Inventory\Contracts\AccountingBridge;
 use ESolution\Inventory\Contracts\ApprovalBridge;
 use ESolution\Inventory\DTO\DocumentData;
 use ESolution\Inventory\DTO\LineData;
+use ESolution\Inventory\DTO\ReversalRequest;
+use ESolution\Inventory\DTO\TransferData;
 use ESolution\Inventory\Exceptions\AccountingMappingIncompleteException;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Services\InventoryManager;
 use ESolution\Inventory\Tests\Support\RealApprovalFixture;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /*
  * Runs only where the CI "Optional packages" job installs the real
@@ -161,4 +164,113 @@ test('real approval and real accounting both enabled post the journal only after
         ->and($document->accounting_journal_id)->toBe((string) journalFor($document)->id)
         ->and(DB::table('acc_journal_entries')->count())->toBe(1)
         ->and(DB::table('inv_stock_ledgers')->count())->toBe(1);
+});
+
+/** A STOCK_TRANSFER service with dynamic inventory keys and a second inventory account for warehouse 2. */
+function realTransferAccounting(): void
+{
+    $now = now();
+    DB::table('inv_organizations')->insert(['id' => 2, 'type' => 'warehouse', 'code' => 'BRANCH', 'name' => 'Branch']);
+    $category = (string) DB::table('acc_account_categories')->value('id');
+    $branch = (string) Str::uuid();
+    DB::table('acc_accounts')->insert(['id' => $branch, 'category_id' => $category, 'code' => '1310', 'name' => 'inventory branch', 'created_at' => $now, 'updated_at' => $now]);
+    $service = (string) Str::uuid();
+    DB::table('acc_services')->insert(['id' => $service, 'service_code' => 'STOCK_TRANSFER', 'service_name' => 'Stock transfer', 'module_name' => 'inventory', 'created_at' => $now, 'updated_at' => $now]);
+    foreach ([['stock_transfer_inventory_d', 'D'], ['stock_transfer_inventory_k', 'K']] as [$key, $position]) {
+        DB::table('acc_service_accounts')->insert(['id' => (string) Str::uuid(), 'service_id' => $service, 'mapping_key' => $key, 'mapping_name' => $key, 'position' => $position, 'account_id' => null, 'is_dynamic' => true, 'created_at' => $now, 'updated_at' => $now]);
+    }
+    config([
+        'inventory.accounting.enabled' => true,
+        'inventory.accounting.warehouse_inventory_accounts' => [1 => (string) DB::table('acc_accounts')->where('code', '1300')->value('id'), 2 => $branch],
+        'inventory.accounting.document_mapping_keys.warehouse_transfer' => [
+            'inventory_debit' => 'stock_transfer_inventory_d', 'inventory_credit' => 'stock_transfer_inventory_k',
+        ],
+    ]);
+}
+
+function realTransfer(string $externalId, float $qty = 4): Document
+{
+    return app(InventoryManager::class)->transfer(new TransferData(1, 2, now()->toDateString(), $externalId, [new LineData(1, 1, 1, $qty)]));
+}
+
+test('real accounting journals a transfer between inventory accounts and reverses it through the reversal API', function (): void {
+    realTransferAccounting();
+    realReceipt('REAL-TR-GR');
+
+    // approval-flow is installed (ExternalApprovalBridge) but no transfer workflow exists: the transfer posts.
+    $transfer = realTransfer('REAL-TR-1')->refresh();
+    $journal = journalFor($transfer);
+    $details = DB::table('acc_journal_entry_details')->where('journal_entry_id', $journal->id)->get();
+    expect($transfer->status->value)->toBe('posted')
+        ->and($transfer->accounting_error)->toBeNull()
+        ->and($transfer->accounting_journal_id)->toBe((string) $journal->id)
+        ->and($details)->toHaveCount(2)
+        ->and((float) $details->firstWhere('account_id', config('inventory.accounting.warehouse_inventory_accounts.2'))->debit)->toBe(20.0)
+        ->and((float) $details->firstWhere('account_id', config('inventory.accounting.warehouse_inventory_accounts.1'))->credit)->toBe(20.0);
+
+    $reversal = app(InventoryManager::class)->reverse(new ReversalRequest($transfer->id, 'Wrong branch'))->refresh();
+    $reversing = DB::table('acc_journal_entries')->where('is_reversal', true)->sole();
+    expect((string) $reversing->reversal_of_id)->toBe((string) $journal->id)
+        ->and($reversal->accounting_journal_id)->toBe((string) $reversing->id)
+        ->and(app(InventoryManager::class)->syncAccounting($reversal->id))->toBe((string) $reversing->id)
+        ->and(DB::table('acc_journal_entries')->where('is_reversal', true)->count())->toBe(1)
+        ->and((bool) DB::table('acc_journal_entries')->where('id', $journal->id)->value('is_reversal'))->toBeFalse()
+        ->and(DB::table('acc_journal_entries')->where('id', $journal->id)->exists())->toBeTrue();
+});
+
+test('real accounting skips the journal for a transfer within one inventory account', function (): void {
+    realTransferAccounting();
+    config()->set('inventory.accounting.warehouse_inventory_accounts.2', config('inventory.accounting.warehouse_inventory_accounts.1'));
+    realReceipt('REAL-TR-SAME-GR');
+
+    $transfer = realTransfer('REAL-TR-SAME')->refresh();
+    expect($transfer->accounting_synced_at)->not->toBeNull()
+        ->and($transfer->accounting_journal_id)->toBeNull()
+        ->and(journalFor($transfer))->toBeNull();
+});
+
+test('real approval pauses a configured transfer and a receipt reversal, then posts them with their journals', function (): void {
+    realTransferAccounting();
+    $receipt = realReceipt('REAL-TR-APR-GR')->refresh();
+    RealApprovalFixture::requireApprovalFor('warehouse_transfer');
+    RealApprovalFixture::requireApprovalFor('reversal');
+
+    $transfer = realTransfer('REAL-TR-APR', 10);
+    expect($transfer->status->value)->toBe('waiting_approval')
+        ->and(journalFor($transfer))->toBeNull();
+    RealApprovalFixture::actOnPendingTask('approve');
+    expect($transfer->refresh()->status->value)->toBe('posted')
+        ->and($transfer->accounting_journal_id)->toBe((string) journalFor($transfer)->id);
+
+    // The receipt's stock left W1, so reverse the transfer first, then the receipt.
+    $undo = app(InventoryManager::class)->reverse(new ReversalRequest($transfer->id, 'Undo'));
+    expect($undo->status->value)->toBe('waiting_approval');
+    RealApprovalFixture::actOnPendingTask('approve');
+    $reversal = app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'Wrong supplier'));
+    RealApprovalFixture::actOnPendingTask('approve');
+
+    $original = journalFor($receipt);
+    $reversing = DB::table('acc_journal_entries')->where('is_reversal', true)->where('reversal_of_id', $original->id)->sole();
+    expect($reversal->refresh()->status->value)->toBe('posted')
+        ->and($receipt->refresh()->status->value)->toBe('reversed')
+        ->and($reversal->accounting_journal_id)->toBe((string) $reversing->id)
+        ->and((float) DB::table('acc_journal_entry_details')->where('journal_entry_id', $original->id)->sum('debit'))->toBe(50.0)
+        ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('0.000000');
+});
+
+test('real accounting validation and posting reject non-dynamic transfer keys with different warehouse accounts', function (): void {
+    realTransferAccounting();
+    // Only the services the fixture seeds, so the command reaches the transfer key check.
+    config()->set('inventory.accounting.service_code_map', ['purchase_receipt' => 'PURCHASE_CREDIT', 'warehouse_transfer' => 'STOCK_TRANSFER']);
+    $this->artisan('inventory:accounting:validate')->assertSuccessful();
+    DB::table('acc_service_accounts')->where('mapping_key', 'like', 'stock_transfer_inventory_%')
+        ->update(['is_dynamic' => false, 'account_id' => config('inventory.accounting.warehouse_inventory_accounts.1')]);
+    realReceipt('REAL-TR-STATIC-GR');
+
+    $this->artisan('inventory:accounting:validate')
+        ->expectsOutputToContain('stock_transfer_inventory_d')
+        ->assertFailed();
+    expect(fn() => realTransfer('REAL-TR-STATIC'))->toThrow(AccountingMappingIncompleteException::class, 'must be dynamic');
+    expect(Document::query()->where('document_type', 'warehouse_transfer')->exists())->toBeFalse()
+        ->and(DB::table('acc_journal_entries')->count())->toBe(1);
 });

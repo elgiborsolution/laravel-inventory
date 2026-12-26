@@ -82,6 +82,8 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [ESolution\Inventory\Services\PostingEngine](../src/Services/PostingEngine.php)
   - `post(ESolution\Inventory\DTO\DocumentData $data): ESolution\Inventory\Models\Document`
   - `resumeApproved(int $documentId): ESolution\Inventory\Models\Document`
+  - `validatedAccounting(ESolution\Inventory\Models\Document $document): ?ESolution\Inventory\DTO\AccountingPostingData`
+  - `queueAccounting(ESolution\Inventory\Models\Document $document, ?ESolution\Inventory\DTO\AccountingPostingData $accountingData): void`
   - `syncAccounting(int $documentId): ?string`
   - `transferComponent(ESolution\Inventory\Models\Document $document, ESolution\Inventory\DTO\LineData $out, int $targetWarehouseId, ?int $targetLocationId, int $lineNo): array`
   - `lockSerials(array $serialIds): void`
@@ -112,6 +114,8 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [ESolution\Inventory\Services\TransferReversalService](../src/Services/TransferReversalService.php)
   - `transfer(ESolution\Inventory\DTO\TransferData $data): ESolution\Inventory\Models\Document`
   - `reverse(ESolution\Inventory\DTO\ReversalRequest $request): ESolution\Inventory\Models\Document`
+  - `resumeApproved(int $documentId): ESolution\Inventory\Models\Document`
+  - `releaseCancelledReversal(ESolution\Inventory\Models\Document $document): void`
 - [ESolution\Inventory\Services\WorkflowEngine](../src/Services/WorkflowEngine.php)
   - `transition(ESolution\Inventory\Models\Document $document, ESolution\Inventory\Enums\DocumentStatus $to, array $actor [optional]): void`
   - `onTransition(string $type, callable $hook): void`
@@ -136,6 +140,10 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `get(string $type): ESolution\Inventory\Support\DocumentTypeDefinition`
   - `has(string $type): bool`
   - `all(): array`
+- [ESolution\Inventory\Contracts\FindsReversalJournal](../src/Contracts/FindsReversalJournal.php)
+  - `findReversalJournalId(string $journalId): ?string`
+- [ESolution\Inventory\Contracts\InspectsMappingKeys](../src/Contracts/InspectsMappingKeys.php)
+  - `mappingKey(string $mappingKey): ?array`
 - [ESolution\Inventory\Contracts\ItemRepository](../src/Contracts/ItemRepository.php)
   - `find(int $id): ESolution\Inventory\Models\Item`
   - `lockForUpdate(array $ids): void`

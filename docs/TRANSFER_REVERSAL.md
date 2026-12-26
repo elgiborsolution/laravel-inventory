@@ -46,15 +46,56 @@ $reversal = Inventory::reverse(new ReversalRequest(
   recorded on the original ledger rows (`inv_stock_ledgers.costing_method`), not
   the item's current method; pre-3.1 rows without it count as average unless the
   pool's rows match their FIFO cost layers.
-- Accounting and Approval bridges disabled (for both transfer and reversal). Host authorization and approval stay
-  with the application. Unsupported bridges, movement policies, costing methods,
-  tracking, locations and cost overrides are rejected before committing effects.
+- Approval (since 4.2.0): a transfer or reversal pauses only when the approval bridge reports a
+  configured workflow for its module (`warehouse_transfer` or `reversal`, action `create`).
+  With approval-flow installed but no workflow for the type, it posts directly. A paused document
+  waits in `waiting_approval` with no stock effects; a transfer keeps its request in the
+  `_transfer` document meta. On approval `ResumeApprovedDocument` executes it in one transaction,
+  re-checking availability and layers at that point. A rejected reversal is always
+  `cancelled` (terminal, whatever `rejection_status_map` says). A cancelled reversal releases its
+  `reversal_of_id` and idempotency key (kept in `_cancelled_reversal` meta and `source_id`), so a new
+  reversal request for the original is allowed. The unique `reversal_of_id` index and the original's
+  row lock still allow only one active (pending or posted) reversal.
+- Accounting (since 4.2.0): see "Accounting" below. Unsupported movement policies,
+  costing methods, tracking, locations and cost overrides are rejected before committing effects.
 - Reversal supports posted `purchase_receipt`, `positive_adjustment`,
   `goods_issue`, `negative_adjustment`, `scrap`, and `warehouse_transfer` documents.
   Reservation-linked fulfillment, custom line metadata, negative/adjusted cost
   layers, and reversing a reversal are not supported.
 - Cross-company accounting is outside this API; the host must map and authorize
   warehouse relationships appropriate to its organization.
+
+## Accounting
+
+Both operations use the posting path of other documents: the journal payload is validated inside
+the inventory transaction, the journal posts after commit, and a failure is stored in
+`accounting_error` and retried idempotently by `php artisan inventory:accounting:sync`.
+
+- **Transfer**: map warehouses to inventory accounts in
+  `inventory.accounting.warehouse_inventory_accounts` (warehouse id => account id, optional
+  `'default'`). When the source and destination resolve to the same account, no journal is needed:
+  the document is marked synced with no journal. Otherwise one balanced journal debits the
+  destination account and credits the source account for exactly the transferred value
+  (amounts are netted per account). The service is `service_code_map.warehouse_transfer`
+  (default `STOCK_TRANSFER`) and the roles `inventory_debit` / `inventory_credit` in
+  `document_mapping_keys.warehouse_transfer`. Those keys must be dynamic (`is_dynamic`) in
+  laravel-accounting so the account id from the payload is used. A non-dynamic key would
+  book its fixed account on both legs, so the in-transaction validation and
+  `inventory:accounting:validate` reject it. A gateway implementing `Contracts\InspectsMappingKeys`
+  (the default one does) also re-checks at posting time: if both legs would book one account, the
+  journal is not posted and the error is recorded. With accounting enabled, an
+  unmapped warehouse on an inter-account transfer is rejected before any stock moves.
+- **Reversal**: when the original has a journal, the reversal document posts its reversal through
+  `JournalService::reverse()` (it is not re-mirrored), so the original journal is never edited.
+  When the original needed no journal, neither does the reversal. When the original journal is still
+  pending or failed (`accounting_synced_at` empty), the stock reversal is refused until
+  `inventory:accounting:sync` settles it, so a journal cannot be posted for stock that was already
+  reversed. A retry finds an existing reversal journal (`FindsReversalJournal`) instead of
+  reversing twice. The **whole** original journal is reversed, including caller lines such as
+  AP or tax from `additionalJournalLines`; post a separate journal if only the stock part should be
+  undone. `JournalService::reverse()` takes no tenant, so `tenantIdentity` is not passed on reversal.
+  Hosts that route tenants through `tenant_payload_key` must resolve the tenant (e.g. bind the
+  tenant context) before calling `reverse()` or `inventory:accounting:sync`.
 
 ## Corrections and retries
 
@@ -109,7 +150,7 @@ Without the dedicated database configuration, concurrency tests are skipped.
 
 Ikuti [konvensi hasil](SALES_PURCHASING_INTEGRATION.md#konvensi-contoh-dan-error).
 API facade menggunakan `TransferReversalService` secara internal. Persyaratan FIFO,
-warehouse scope, base UOM, tracking/bridge nonaktif pada Supported scope tetap berlaku.
+warehouse scope, base UOM dan tracking pada Supported scope tetap berlaku; bridge Accounting/Approval didukung sejak 4.2.0.
 
 | DTO / parameter | Tipe / default | Fungsi |
 |---|---|---|

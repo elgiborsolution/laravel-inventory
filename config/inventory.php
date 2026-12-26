@@ -34,7 +34,12 @@ return [
             'negative_adjustment' => 'STOCK_ADJUSTMENT_MINUS',
             'warehouse_transfer.intra_company' => null,
             'warehouse_transfer.cross_company' => 'STOCK_TRANSFER',
+            // Inter-account warehouse transfers (TransferReversalService) post with this service.
+            'warehouse_transfer' => 'STOCK_TRANSFER',
         ],
+        // Warehouse id => inventory account id ('default' for the rest). A transfer journals only when the
+        // source and destination resolve to different accounts; mapping keys: document_mapping_keys.warehouse_transfer.
+        'warehouse_inventory_accounts' => [],
     ],
     'approval' => [
         // Add inventory documents to approval-flow.approvable_types when approval-flow is installed.

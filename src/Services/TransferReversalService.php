@@ -2,11 +2,10 @@
 
 namespace ESolution\Inventory\Services;
 
-use ESolution\Inventory\Bridges\NullAccountingBridge;
-use ESolution\Inventory\Bridges\NullApprovalBridge;
-use ESolution\Inventory\Contracts\AccountingBridge;
+use ESolution\Inventory\Bridges\Support\TenantResolver;
 use ESolution\Inventory\Contracts\ApprovalBridge;
 use ESolution\Inventory\Contracts\MovementPolicyRegistry;
+use ESolution\Inventory\DTO\ApprovalContext;
 use ESolution\Inventory\DTO\DocumentData;
 use ESolution\Inventory\DTO\LineData;
 use ESolution\Inventory\DTO\ReversalRequest;
@@ -34,11 +33,11 @@ final class TransferReversalService
         private readonly StockCardManager $cards,
         private readonly StockAvailabilityService $availability,
         private readonly MovementPolicyRegistry $policies,
-        private readonly AccountingBridge $accounting,
         private readonly ApprovalBridge $approval,
         private readonly PolicyEngine $postingPolicy,
         private readonly PostingEngine $engine,
         private readonly KitService $kits,
+        private readonly TenantResolver $tenants,
     ) {}
 
     public function transfer(TransferData $data): Document
@@ -59,11 +58,26 @@ final class TransferReversalService
             $data->sourceType,
             $data->sourceId,
         ));
+        $lines = [];
+        foreach ($data->lines as $input) {
+            $qty = $this->sixDecimals($input->qty);
+            $bonus = $this->sixDecimals($input->qtyBonus);
+            $discount = $this->sixDecimals($input->discountPerUnit);
+            if ($qty === null || Decimal::cmp($qty, 0) <= 0
+                || $bonus === null || Decimal::cmp($bonus, 0) !== 0 || ($input->meta !== [] && (! $this->kits->isKit($input->itemId) || array_keys($input->meta) !== ['components'])) || $input->unitCost !== null || $input->totalCost !== null
+                || $input->warehouseId === $data->targetWarehouseId || $input->transactionPrice !== null
+                || $discount === null || Decimal::cmp($discount, 0) !== 0) {
+                throw new \DomainException('Transfer requires positive six-decimal quantities, distinct warehouses, and no cost/bonus/metadata override.');
+            }
+            $lines[] = ['item_id' => $input->itemId, 'uom_id' => $input->uomId, 'warehouse_id' => $input->warehouseId,
+                'storage_location_id' => $input->storageLocationId, 'batch_id' => $input->batchId, 'serial_id' => $input->serialId,
+                'qty' => $qty, 'meta' => $input->meta];
+        }
 
         $itemIds = array_map(fn(LineData $line): int => $line->itemId, $data->lines);
         $lockIds = $this->kits->lockIds($itemIds);
 
-        return DB::transaction(function () use ($data, $hash, $itemIds, $lockIds): Document {
+        return DB::transaction(function () use ($data, $hash, $itemIds, $lockIds, $lines): Document {
             // Kit components lock with the line items in one id order, as in PostingEngine::post().
             $this->kits->lockItems($itemIds, $lockIds);
             app(StockLockService::class)->lockWarehouses([...array_map(fn(LineData $line): int => $line->warehouseId, $data->lines), $data->targetWarehouseId]);
@@ -78,59 +92,74 @@ final class TransferReversalService
                 'source_type' => $data->sourceType, 'source_id' => $data->sourceId,
                 'external_id' => $data->externalId, 'idempotency_hash' => $hash,
                 'trx_date' => $data->trxDate, 'status' => DocumentStatus::DRAFT,
+                // The request is kept so an approval-paused transfer can execute exactly as requested.
+                'meta' => ['_transfer' => ['target_warehouse_id' => $data->targetWarehouseId, 'lines' => $lines]],
             ]);
-            $lineNo = 1;
-            foreach ($data->lines as $input) {
-                $isKit = $this->kits->isKit($input->itemId);
-                $qty = $this->sixDecimals($input->qty);
-                $bonus = $this->sixDecimals($input->qtyBonus);
-                $discount = $this->sixDecimals($input->discountPerUnit);
-                if ($qty === null || Decimal::cmp($qty, 0) <= 0
-                    || $bonus === null || Decimal::cmp($bonus, 0) !== 0 || ($input->meta !== [] && (! $isKit || array_keys($input->meta) !== ['components'])) || $input->unitCost !== null || $input->totalCost !== null
-                    || $input->warehouseId === $data->targetWarehouseId || $input->transactionPrice !== null
-                    || $discount === null || Decimal::cmp($discount, 0) !== 0) {
-                    throw new \DomainException('Transfer requires positive six-decimal quantities, distinct warehouses, and no cost/bonus/metadata override.');
-                }
-                if ($isKit) {
-                    $lineNo = $this->transferKit($document, $input, $qty, $data->targetWarehouseId, $lineNo);
-
-                    continue;
-                }
-                $out = $this->line($document, $input, $lineNo++);
-                $in = $this->line($document, new LineData($input->itemId, $input->uomId, $data->targetWarehouseId, $qty), $lineNo++);
-                $this->assertAvailable($out, $qty);
-                $remaining = $qty;
-                $layers = CostLayer::query()->where('item_id', $input->itemId)
-                    ->where('scope_type', 'warehouse')->where('scope_id', $input->warehouseId)
-                    ->where('remaining_qty', '>', 0)->orderBy('received_at')->orderBy('id')->lockForUpdate()->get();
-                foreach ($layers as $layer) {
-                    if (Decimal::cmp($remaining, 0) <= 0) {
-                        break;
-                    }
-                    if ($layer->batch_id !== null || $layer->is_negative) {
-                        throw new \DomainException('Transfer requires untracked positive cost layers.');
-                    }
-                    $qty = Decimal::min($remaining, $layer->remaining_qty);
-                    // The destination receives exactly the value consumed at the source.
-                    $amount = $layer->sliceValue($qty);
-                    $layer->remaining_qty = Decimal::sub($layer->remaining_qty, $qty);
-                    $layer->save();
-                    $target = CostLayer::create([
-                        'item_id' => $input->itemId, 'scope_type' => 'warehouse', 'scope_id' => $data->targetWarehouseId,
-                        'received_qty' => $qty, 'remaining_qty' => $qty, 'unit_cost' => Decimal::div($amount, $qty),
-                        'received_at' => $data->trxDate, 'source_document_id' => $document->id,
-                    ]);
-                    $this->entry($out, 'out', $qty, $layer->unit_cost, (int) $layer->id, amount: $amount, method: 'fifo');
-                    $this->entry($in, 'in', $qty, $target->unit_cost, (int) $target->id, amount: $amount, method: 'fifo');
-                    $remaining = Decimal::sub($remaining, $qty);
-                }
-                if (Decimal::cmp($remaining, 0) > 0) {
-                    throw new \DomainException('Insufficient cost layers for transfer.');
-                }
+            if ($this->pausedForApproval($document, $lines)) {
+                return $document->refresh()->load('lines');
             }
 
-            return $this->finish($document);
+            return $this->executeTransfer($document);
         }, 3);
+    }
+
+    /** Move the stock of a transfer whose request is stored in its `_transfer` meta (rows already locked). */
+    private function executeTransfer(Document $document): Document
+    {
+        $request = (array) $document->meta['_transfer'];
+        $targetWarehouseId = (int) $request['target_warehouse_id'];
+        $lineNo = 1;
+        foreach ($request['lines'] as $stored) {
+            $input = new LineData(
+                (int) $stored['item_id'],
+                (int) $stored['uom_id'],
+                (int) $stored['warehouse_id'],
+                (string) $stored['qty'],
+                $stored['storage_location_id'] ?? null,
+                batchId: $stored['batch_id'] ?? null,
+                serialId: $stored['serial_id'] ?? null,
+                meta: (array) $stored['meta'],
+            );
+            $qty = (string) $stored['qty'];
+            if ($this->kits->isKit($input->itemId)) {
+                $lineNo = $this->transferKit($document, $input, $qty, $targetWarehouseId, $lineNo);
+
+                continue;
+            }
+            $out = $this->line($document, $input, $lineNo++);
+            $in = $this->line($document, new LineData($input->itemId, $input->uomId, $targetWarehouseId, $qty), $lineNo++);
+            $this->assertAvailable($out, $qty);
+            $remaining = $qty;
+            $layers = CostLayer::query()->where('item_id', $input->itemId)
+                ->where('scope_type', 'warehouse')->where('scope_id', $input->warehouseId)
+                ->where('remaining_qty', '>', 0)->orderBy('received_at')->orderBy('id')->lockForUpdate()->get();
+            foreach ($layers as $layer) {
+                if (Decimal::cmp($remaining, 0) <= 0) {
+                    break;
+                }
+                if ($layer->batch_id !== null || $layer->is_negative) {
+                    throw new \DomainException('Transfer requires untracked positive cost layers.');
+                }
+                $qty = Decimal::min($remaining, $layer->remaining_qty);
+                // The destination receives exactly the value consumed at the source.
+                $amount = $layer->sliceValue($qty);
+                $layer->remaining_qty = Decimal::sub($layer->remaining_qty, $qty);
+                $layer->save();
+                $target = CostLayer::create([
+                    'item_id' => $input->itemId, 'scope_type' => 'warehouse', 'scope_id' => $targetWarehouseId,
+                    'received_qty' => $qty, 'remaining_qty' => $qty, 'unit_cost' => Decimal::div($amount, $qty),
+                    'received_at' => $document->trx_date->toDateString(), 'source_document_id' => $document->id,
+                ]);
+                $this->entry($out, 'out', $qty, $layer->unit_cost, (int) $layer->id, amount: $amount, method: 'fifo');
+                $this->entry($in, 'in', $qty, $target->unit_cost, (int) $target->id, amount: $amount, method: 'fifo');
+                $remaining = Decimal::sub($remaining, $qty);
+            }
+            if (Decimal::cmp($remaining, 0) > 0) {
+                throw new \DomainException('Insufficient cost layers for transfer.');
+            }
+        }
+
+        return $this->finish($document);
     }
 
     public function reverse(ReversalRequest $request): Document
@@ -176,69 +205,162 @@ final class TransferReversalService
                 'status' => DocumentStatus::DRAFT, 'reversal_of_id' => $original->id,
                 'reversal_reason' => $request->reason,
             ]);
-            $entries = StockLedger::query()->whereIn('document_line_id', $original->lines()->select('id'))->orderBy('id')->get();
-            if ($entries->isEmpty()) {
-                throw new \DomainException('Document has no stock effects to reverse.');
+            $detail = $original->lines()->orderBy('line_no')->get()->map(fn(DocumentLine $line): array => $line->toArray())->all();
+            if ($this->pausedForApproval($document, $detail)) {
+                return $document->refresh()->load('lines');
             }
-            $this->assertAveragePoolsUntouched($entries);
-            // Validate every original layer before writing any inverse movement.
-            foreach ($entries->groupBy('cost_layer_id') as $layerId => $effects) {
-                $layer = CostLayer::query()->lockForUpdate()->findOrFail($layerId);
-                $delta = Decimal::sum($effects->map(fn(StockLedger $entry): string => $entry->direction === 'in' ? Decimal::sub(0, $entry->qty) : Decimal::of($entry->qty)));
-                $result = Decimal::add($layer->remaining_qty, $delta);
-                if ($layer->is_negative || Decimal::cmp($result, 0) < 0 || Decimal::cmp($result, $layer->received_qty) > 0
-                    || CostAdjustment::query()->where('negative_layer_id', $layerId)->orWhere('receipt_layer_id', $layerId)->exists()) {
-                    throw new \DomainException('Original stock has been consumed or adjusted; reverse dependent movements first.');
-                }
-                $layer->remaining_qty = $result;
-                $layer->save();
-            }
-            foreach (DocumentLine::query()->where('document_id', $original->id)->orderBy('line_no')->get() as $oldLine) {
-                $meta = (array) ($oldLine->meta ?? []);
-                if (array_diff(array_keys($meta), ['_kit', '_kit_cost', '_total_cost', '_serial', 'components']) !== []) {
-                    throw new \DomainException('Reversal of custom line metadata is not supported.');
-                }
-                if (Item::query()->whereKey($oldLine->item_id)->value('item_type') === 'kit') {
-                    // The kit parent carries no stock: mirror it; its component lines reverse the movements.
-                    DocumentLine::create(array_merge($oldLine->only(['line_no', 'item_id', 'uom_id', 'warehouse_id', 'storage_location_id', 'qty', 'qty_bonus', 'meta']), [
-                        'document_id' => $document->id,
-                    ]));
 
-                    continue;
-                }
-                $line = $this->line($document, new LineData(
-                    (int) $oldLine->item_id,
-                    (int) $oldLine->uom_id,
-                    (int) $oldLine->warehouse_id,
-                    $oldLine->qty,
-                    $oldLine->storage_location_id,
-                    $oldLine->qty_bonus ?? 0,
-                    batchId: $oldLine->batch_id,
-                    serialId: $oldLine->serial_id,
-                ), (int) $oldLine->line_no, reversal: true);
-                if ($meta !== []) {
-                    $line->forceFill(['meta' => $meta])->save();
-                }
-                $effects = $entries->where('document_line_id', $oldLine->id);
-                $this->assertAvailable($line, Decimal::sum($effects->where('direction', 'in')->pluck('qty')));
-                foreach ($effects as $entry) {
-                    $this->entry(
-                        $line,
-                        $entry->direction === 'in' ? 'out' : 'in',
-                        $entry->qty,
-                        $entry->unit_cost,
-                        (int) $entry->cost_layer_id,
-                        $entry->qty_bonus ?? 0,
-                        $entry->amount,
-                        $entry->costing_method,
-                    );
-                }
-            }
-            $this->restoreSerials($original);
-            $this->workflow->transition($original, DocumentStatus::REVERSED);
-
-            return $this->finish($document);
+            return $this->executeReversal($document, $original);
         }, 3);
+    }
+
+    /** Mirror the original's ledger rows (rows already locked). */
+    private function executeReversal(Document $document, Document $original): Document
+    {
+        $entries = StockLedger::query()->whereIn('document_line_id', $original->lines()->select('id'))->orderBy('id')->get();
+        if ($entries->isEmpty()) {
+            throw new \DomainException('Document has no stock effects to reverse.');
+        }
+        $this->assertAveragePoolsUntouched($entries);
+        // Validate every original layer before writing any inverse movement.
+        foreach ($entries->groupBy('cost_layer_id') as $layerId => $effects) {
+            $layer = CostLayer::query()->lockForUpdate()->findOrFail($layerId);
+            $delta = Decimal::sum($effects->map(fn(StockLedger $entry): string => $entry->direction === 'in' ? Decimal::sub(0, $entry->qty) : Decimal::of($entry->qty)));
+            $result = Decimal::add($layer->remaining_qty, $delta);
+            if ($layer->is_negative || Decimal::cmp($result, 0) < 0 || Decimal::cmp($result, $layer->received_qty) > 0
+                || CostAdjustment::query()->where('negative_layer_id', $layerId)->orWhere('receipt_layer_id', $layerId)->exists()) {
+                throw new \DomainException('Original stock has been consumed or adjusted; reverse dependent movements first.');
+            }
+            $layer->remaining_qty = $result;
+            $layer->save();
+        }
+        foreach (DocumentLine::query()->where('document_id', $original->id)->orderBy('line_no')->get() as $oldLine) {
+            $meta = (array) ($oldLine->meta ?? []);
+            if (array_diff(array_keys($meta), ['_kit', '_kit_cost', '_total_cost', '_serial', 'components']) !== []) {
+                throw new \DomainException('Reversal of custom line metadata is not supported.');
+            }
+            if (Item::query()->whereKey($oldLine->item_id)->value('item_type') === 'kit') {
+                // The kit parent carries no stock: mirror it; its component lines reverse the movements.
+                DocumentLine::create(array_merge($oldLine->only(['line_no', 'item_id', 'uom_id', 'warehouse_id', 'storage_location_id', 'qty', 'qty_bonus', 'meta']), [
+                    'document_id' => $document->id,
+                ]));
+
+                continue;
+            }
+            $line = $this->line($document, new LineData(
+                (int) $oldLine->item_id,
+                (int) $oldLine->uom_id,
+                (int) $oldLine->warehouse_id,
+                $oldLine->qty,
+                $oldLine->storage_location_id,
+                $oldLine->qty_bonus ?? 0,
+                batchId: $oldLine->batch_id,
+                serialId: $oldLine->serial_id,
+            ), (int) $oldLine->line_no, reversal: true);
+            if ($meta !== []) {
+                $line->forceFill(['meta' => $meta])->save();
+            }
+            $effects = $entries->where('document_line_id', $oldLine->id);
+            $this->assertAvailable($line, Decimal::sum($effects->where('direction', 'in')->pluck('qty')));
+            foreach ($effects as $entry) {
+                $this->entry(
+                    $line,
+                    $entry->direction === 'in' ? 'out' : 'in',
+                    $entry->qty,
+                    $entry->unit_cost,
+                    (int) $entry->cost_layer_id,
+                    $entry->qty_bonus ?? 0,
+                    $entry->amount,
+                    $entry->costing_method,
+                );
+            }
+        }
+        $this->restoreSerials($original);
+        $this->workflow->transition($original, DocumentStatus::REVERSED);
+
+        return $this->finish($document);
+    }
+
+    /**
+     * Post an approved transfer or reversal (called by ResumeApprovedDocument). Locks follow the direct path:
+     * items (with kit components), then the documents, warehouses and serials.
+     */
+    public function resumeApproved(int $documentId): Document
+    {
+        $document = Document::query()->findOrFail($documentId);
+        $original = $document->reversal_of_id === null ? null : Document::query()->findOrFail($document->reversal_of_id);
+        $itemIds = $original === null
+            ? array_map(fn(array $line): int => (int) $line['item_id'], (array) ($document->meta['_transfer']['lines'] ?? []))
+            : $original->lines()->pluck('item_id')->map(fn($id): int => (int) $id)->all();
+        $lockIds = $this->kits->lockIds($itemIds);
+
+        return DB::transaction(function () use ($documentId, $itemIds, $lockIds): Document {
+            $this->kits->lockItems($itemIds, $lockIds);
+            $document = Document::query()->lockForUpdate()->findOrFail($documentId);
+            if ($document->posting_completed_at !== null || $document->status === DocumentStatus::POSTED) {
+                return $document->load('lines');
+            }
+            if ($document->status !== DocumentStatus::APPROVED) {
+                throw new \DomainException('Only an approved document can resume posting.');
+            }
+            if ($document->document_type === 'warehouse_transfer') {
+                $request = (array) $document->meta['_transfer'];
+                app(StockLockService::class)->lockWarehouses([...array_column($request['lines'], 'warehouse_id'), $request['target_warehouse_id']]);
+
+                return $this->executeTransfer($document);
+            }
+            $original = Document::query()->lockForUpdate()->findOrFail($document->reversal_of_id);
+            app(StockLockService::class)->lockWarehouses($original->lines()->pluck('warehouse_id')->all());
+            $this->engine->lockSerials($original->lines()->pluck('serial_id')->all());
+            if ($original->status !== DocumentStatus::POSTED) {
+                throw new \DomainException('The original document is no longer posted.');
+            }
+
+            return $this->executeReversal($document, $original);
+        }, 3);
+    }
+
+    /**
+     * Detach a cancelled reversal from its original: the unique reversal_of_id then covers only active
+     * (pending or posted) reversals, and the idempotency key is free for a new request. The link stays in
+     * source_id and in the `_cancelled_reversal` meta.
+     */
+    public static function releaseCancelledReversal(Document $document): void
+    {
+        $document->forceFill([
+            'meta' => array_merge((array) ($document->meta ?? []), ['_cancelled_reversal' => [
+                'reversal_of_id' => $document->reversal_of_id, 'external_id' => $document->external_id,
+            ]]),
+            'reversal_of_id' => null,
+            'external_id' => null,
+        ])->save();
+    }
+
+    /**
+     * Ask the approval bridge (module = document type) once the document is SUBMITTED. Only a configured
+     * workflow pauses it; an installed approval package without a workflow for the type lets it post.
+     *
+     * @param list<array<string, mixed>> $detail
+     */
+    private function pausedForApproval(Document $document, array $detail): bool
+    {
+        $this->workflow->transition($document, DocumentStatus::SUBMITTED);
+        $paused = $this->approval->checkAndSubmitIfRequired($document, new ApprovalContext(
+            action: 'create',
+            data: $document->only(['id', 'document_type', 'organization_id', 'source_type', 'source_id', 'reversal_of_id', 'reversal_reason'])
+                + ['document_id' => $document->getKey(), 'trx_date' => $document->trx_date?->toDateString()],
+            detailData: $detail,
+            tenantId: $this->tenants->resolve(null),
+        ));
+        if (! $paused) {
+            return false;
+        }
+        $document->refresh();
+        if ($document->status === DocumentStatus::SUBMITTED) {
+            $this->workflow->transition($document, DocumentStatus::WAITING_APPROVAL);
+        }
+
+        return true;
     }
 
     /** Undo the serial moves of $original in reverse line order (rows already locked), refusing if a serial moved since. */
@@ -363,10 +485,8 @@ final class TransferReversalService
     {
         // Reversal restores the original layers, so it works at any costing scope; transfer creates warehouse layers.
         if (! config('inventory.policies.posting.enabled', true)
-            || ($transfer && config('inventory.costing.scope') !== 'warehouse')
-            || ! $this->accounting instanceof NullAccountingBridge || ! $this->approval instanceof NullApprovalBridge
-            || config('inventory.accounting.enabled', false)) {
-            throw new \DomainException('Standard transfer/reversal requires warehouse costing, enabled posting, and disabled bridges.');
+            || ($transfer && config('inventory.costing.scope') !== 'warehouse')) {
+            throw new \DomainException('Standard transfer/reversal requires warehouse costing and enabled posting.');
         }
     }
 
@@ -470,14 +590,16 @@ final class TransferReversalService
 
     private function finish(Document $document): Document
     {
-        $this->workflow->transition($document, DocumentStatus::SUBMITTED);
         foreach ($document->lines()->whereIn('item_id', Item::query()->select('id')->where('item_type', 'stock'))->get() as $line) {
             $this->cards->refresh($line);
         }
         $this->workflow->transition($document, DocumentStatus::POSTED);
         $document->forceFill(['posted_at' => now(), 'posting_started_at' => now(), 'posting_completed_at' => now(),
             'posting_marker' => 'document:' . $document->id])->save();
+        // Validated in this transaction; the journal itself posts after commit and retries via inventory:accounting:sync.
+        $accounting = $this->engine->validatedAccounting($document);
         DocumentPosted::dispatchAfterCommit($document->load('lines'));
+        $this->engine->queueAccounting($document, $accounting);
 
         return $document;
     }

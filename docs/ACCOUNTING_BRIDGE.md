@@ -56,7 +56,13 @@ inventory debit; the caller must supply the credit side (e.g. payable) in
 
 Reversal delegates to the external `JournalService::reverse()` after a read-only
 lookup by the original Inventory Document's morph type and ID. Core stores no
-external journal foreign key and owns no external schema.
+external journal foreign key and owns no external schema. Since 4.2.0 a stock
+reversal (`Inventory::reverse()`) does this after commit for its own reversal
+document, and a gateway implementing `Contracts\FindsReversalJournal` makes the
+retry idempotent. The original journal must be settled first (see
+[Transfer and reversal](TRANSFER_REVERSAL.md#accounting)). Warehouse transfers
+journal only between different inventory accounts
+(`warehouse_inventory_accounts`, roles under `document_mapping_keys.warehouse_transfer`).
 
 ## Tenant context
 
@@ -169,10 +175,11 @@ menjadi atribut response Document.
 | Kontrak / method | Input contoh | Hasil / efek |
 |---|---|---|
 | `AccountingBridge::post` | Document + AccountingPostingData | ?string ID jurnal; null pada Null bridge, mapping explicit null, atau count tanpa mutasi. |
-| `AccountingBridge::reverse` | Document asal + reason:string | void; mencari jurnal asli lalu memanggil gateway reverse, tanpa efek jika tidak ditemukan. Bukan API reversal stok dengan bridge aktif. |
+| `AccountingBridge::reverse` | Document asal + reason:string | void; mencari jurnal asli lalu memanggil gateway reverse, tanpa efek jika tidak ditemukan. Reversal stok memakai jalur post setelah commit (sejak 4.2.0). |
 | `AccountingJournalGateway::post` | array payload di atas, tenantIdentity=null | string ID, misalnya "123"; adaptor default mengharapkan journalByMapping mengembalikan objek ber-ID. |
 | `findOriginalJournalId` | sourceType:string, sourceId:int/string | ?string, null jika belum ada jurnal non-reversal. |
 | `reverse` | journalId:string, reason:string, tenantIdentity=null | void; hasil/retry ditentukan sistem accounting eksternal. |
+| `FindsReversalJournal::findReversalJournalId` (opsional) | journalId:string | ?string ID jurnal reversal; dipakai agar retry reversal stok tidak membalik dua kali. |
 
 Support service internal: `ServiceCodeResolver::resolve('purchase_receipt')`
 menghasilkan `PURCHASE_CREDIT` pada config default; callerSelection opsional harus

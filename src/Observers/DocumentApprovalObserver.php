@@ -62,7 +62,8 @@ final class DocumentApprovalObserver
                 $this->workflow->transition($document, DocumentStatus::WAITING_APPROVAL);
             }
 
-            $configured = (string) config(
+            // A reversal cannot be edited and resubmitted, so its rejection is always terminal.
+            $configured = $document->document_type === 'reversal' ? DocumentStatus::CANCELLED->value : (string) config(
                 "inventory.approval.rejection_status_map.{$document->document_type}",
                 DocumentStatus::DRAFT->value,
             );
