@@ -287,3 +287,24 @@ test('Manufacturing decimal attributes are 6-decimal strings on every driver', f
         ->and($version->refresh()->output_qty)->toBe('1.000000')
         ->and($version->components()->firstOrFail()->qty)->toBe('0.500000');
 });
+
+test('production receipt books the exact consumption cost and issuing all output returns it', function (string $method): void {
+    config(['inventory.costing.default_method' => $method]);
+    manufacturingReceipt(1, 1, 100, 'EXACT-COMPONENT');
+    $boms = app(BomService::class);
+    $bom = $boms->create('EXACT', 'Exact BOM', 3);
+    $version = $boms->activate($boms->createVersion($bom->id, 3, [new BomComponentData(1, 1, 1, 1)])->id);
+    $completed = app(ProductionOrderService::class)->complete(manufacturingOrder('MO-EXACT', $version->id, 3)->id, 3);
+    $amount = fn(Document $document): string => Decimal::sum(StockLedger::query()
+        ->whereIn('document_line_id', $document->lines()->select('id'))->pluck('amount'));
+    $post = fn(string $type, LineData $line, string $key): Document => app(InventoryManager::class)
+        ->post(new DocumentData($type, 1, now()->toDateString(), [$line], $key));
+    if ($method === 'fifo') {
+        // A later layer keeps the pool non-empty: the production layer alone must still issue at exactly its total.
+        $post('purchase_receipt', new LineData(3, 1, 1, 1, unitCost: 7), 'EXACT-LATER');
+    }
+
+    expect($amount($completed->receiptDocument))->toBe('100.000000')
+        ->and(Decimal::of($completed->output_unit_cost))->toBe('33.333333')
+        ->and($amount($post('goods_issue', new LineData(3, 1, 1, 3), 'EXACT-ISSUE')))->toBe('100.000000');
+})->with(['fifo', 'moving_average']);

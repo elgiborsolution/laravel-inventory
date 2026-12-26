@@ -11,7 +11,6 @@ use ESolution\Inventory\Contracts\MovementPolicyRegistry;
 use ESolution\Inventory\Contracts\OwnershipNeutralMovementPolicy;
 use ESolution\Inventory\Contracts\ValidatesAccountingPosting;
 use ESolution\Inventory\Drivers\Costing\MovingAverageDriver;
-use ESolution\Inventory\Drivers\Costing\WeightedAverageDriver;
 use ESolution\Inventory\DTO\AccountingPostingData;
 use ESolution\Inventory\DTO\ApprovalContext;
 use ESolution\Inventory\DTO\DocumentData;
@@ -388,7 +387,7 @@ final class PostingEngine
             throw new \DomainException('Stock count requires untracked stock in base UOM without bonus or transaction pricing.');
         }
         $meta = $data->meta;
-        if (isset($meta['_inventory_pricing']) || isset($meta['_stock_count']) || isset($meta['_kit']) || isset($meta['_kit_cost'])) {
+        if (isset($meta['_inventory_pricing']) || isset($meta['_stock_count']) || isset($meta['_kit']) || isset($meta['_kit_cost']) || isset($meta['_total_cost'])) {
             throw new \DomainException('Reserved inventory metadata cannot be supplied by callers.');
         }
         $unitCost = $data->unitCost === null ? null : $this->decimalInput($data->unitCost, 'Unit cost must be finite and non-negative.');
@@ -412,6 +411,20 @@ final class PostingEngine
         }
         if ($unitCost !== null && Decimal::cmp($unitCost, 0) < 0) {
             throw new \DomainException('Unit cost must be finite and non-negative.');
+        }
+        if ($data->totalCost !== null) {
+            $totalError = "Line {$lineNo}: Total cost must be a non-negative decimal on an inbound line and match any unit cost.";
+            $totalCost = $this->decimalInput($data->totalCost, $totalError);
+            if ($direction !== 'in' || $isCount || Decimal::cmp($totalCost, 0) < 0) {
+                throw new \DomainException($totalError);
+            }
+            $derived = Decimal::div($totalCost, $qty);
+            if ($unitCost !== null && Decimal::cmp(Decimal::abs(Decimal::sub($unitCost, $derived)), '0.000001') > 0) {
+                throw new \DomainException($totalError);
+            }
+            // The ledger and cost layer take this exact amount; the 6-decimal unit cost is for display.
+            $unitCost = $derived;
+            $meta['_total_cost'] = $totalCost;
         }
         if ($item->item_type === 'kit') {
             if ($direction === 'in' && ! (bool) config('inventory.kits.explode_on_receipt', false)) {
@@ -555,16 +568,13 @@ final class PostingEngine
             $kitQty = $kit->toBaseQty($parent->qty, (int) $parent->uom_id);
             $kitBonus = $kit->toBaseQty($parent->qty_bonus ?? 0, (int) $parent->uom_id);
             $components = $this->kits->components((int) $kit->getKey());
-            // Receipt cost (paid quantity only) is split by cost share, default equal per component line.
+            // Receipt cost (paid quantity only) is split by cost share, default equal per component line;
+            // each share is booked as an exact component total, so the shares sum to the parent total.
             $shares = $direction === 'in'
-                ? KitService::splitCost(Decimal::mul($parent->qty, $parent->unit_cost), $components)
+                ? KitService::splitCost($parent->meta['_total_cost'] ?? Decimal::mul($parent->qty, $parent->unit_cost), $components)
                 : [];
             foreach ($components as $index => $component) {
                 $paidQty = $this->kits->componentQty($component['per_kit'], $kitQty);
-                // shortcut: the ledger stores qty x unit cost at 6 dp, so a share not divisible by qty may drift by < qty x 0.0000005.
-                $unitCost = $direction === 'in' && Decimal::cmp($paidQty, 0) > 0
-                    ? Decimal::div($shares[$index], $paidQty)
-                    : null;
                 $line = $this->createAndValidateLine($document, new LineData(
                     (int) $component['item']->getKey(),
                     (int) $component['item']->base_uom_id,
@@ -572,7 +582,7 @@ final class PostingEngine
                     $paidQty,
                     $parent->storage_location_id === null ? null : (int) $parent->storage_location_id,
                     $this->kits->componentQty($component['per_kit'], $kitBonus),
-                    $unitCost,
+                    totalCost: $shares[$index] ?? null,
                 ), $nextLineNo++, $direction);
                 $line->meta = array_merge($line->meta ?? [], ['_kit' => [
                     'parent_line_no' => (int) $parent->line_no,
@@ -619,20 +629,11 @@ final class PostingEngine
      * `period` = (opening balance before the period + receipts in the period up to the document date, excluding
      * reversals and reversed documents)
      * over the same quantities, period = the organization's inventory calendar row, else the calendar month;
-     * `batch` = weighted average of the open cost layers being consumed.
+     * (`batch` basis = average of the open cost layers being consumed, priced in issue()).
      * Returned at the intermediate scale so issue amounts round once.
-     *
-     * @param list<array{id: int, qty: string, unit_cost: string}> $openLayers
      */
-    private function weightedAverageCost(DocumentLine $line, string $quantity, array $openLayers): ?string
+    private function weightedAverageCost(DocumentLine $line): ?string
     {
-        if (config('inventory.costing.weighted_average.basis', 'period') === 'batch') {
-            (new WeightedAverageDriver())->issue($openLayers, $quantity);
-            $layerQty = Decimal::sum(array_column($openLayers, 'qty'));
-            $layerValue = Decimal::sum(array_map(static fn(array $layer): string => Decimal::mul($layer['qty'], $layer['unit_cost']), $openLayers));
-
-            return Decimal::div($layerValue, $layerQty, Decimal::INTERMEDIATE_SCALE);
-        }
         $document = Document::query()->findOrFail($line->document_id);
         $trxDate = $document->trx_date->toDateString();
         $periodStart = DB::table('inv_inventory_calendars')
@@ -658,6 +659,20 @@ final class PostingEngine
         return Decimal::cmp($poolQty, 0) > 0
             ? Decimal::div(Decimal::add($openValue, $inValue), $poolQty, Decimal::INTERMEDIATE_SCALE)
             : null;
+    }
+
+    /**
+     * Remaining quantity and ledger value of the non-negative cost layers in scope, limited to the line's batch.
+     *
+     * @return array{string, string}
+     */
+    private function layerPool(DocumentLine $line, string $scopeType, ?int $scopeId): array
+    {
+        $layers = CostLayer::query()->where('item_id', $line->item_id)->where('scope_type', $scopeType)->where('scope_id', $scopeId)
+            ->where('is_negative', false)
+            ->when($line->batch_id !== null, fn(Builder $query) => $query->where('batch_id', $line->batch_id));
+
+        return [Decimal::of((clone $layers)->sum('remaining_qty') ?? 0), CostLayer::ledgerValue($layers)];
     }
 
     /** @return array{string, string} quantity and value as 6-decimal strings */
@@ -707,7 +722,8 @@ final class PostingEngine
         // Ledger and layers are kept in base UOM; the purchase amount is UOM-independent.
         $quantity = $item->toBaseQty(Decimal::add($line->qty, $line->qty_bonus ?? 0), (int) $line->uom_id);
         $bonusQuantity = $item->toBaseQty($line->qty_bonus ?? 0, (int) $line->uom_id);
-        $purchaseAmount = $costing ? Decimal::mul($line->qty, $line->unit_cost ?? 0) : Decimal::of(0);
+        $purchaseAmount = ! $costing ? Decimal::of(0)
+            : (isset($line->meta['_total_cost']) ? Decimal::of($line->meta['_total_cost']) : Decimal::mul($line->qty, $line->unit_cost ?? 0));
         $blendedUnitCost = $costing ? Decimal::div($purchaseAmount, $quantity) : Decimal::of(0);
 
         if ($this->usesAverageCost($line)) {
@@ -819,10 +835,19 @@ final class PostingEngine
                     throw new \DomainException('Average costing requires a non-negative inventory value.');
                 }
                 $poolCost = Decimal::cmp($balanceQty, 0) > 0 ? Decimal::div($balanceValue, $balanceQty, Decimal::INTERMEDIATE_SCALE) : '0';
-                if ($method === 'weighted_average') {
-                    $poolCost = $this->weightedAverageCost($line, $remaining, $layers->map(fn(CostLayer $layer): array => [
-                        'id' => (int) $layer->getKey(), 'qty' => Decimal::of($layer->remaining_qty), 'unit_cost' => Decimal::of($layer->unit_cost),
-                    ])->all()) ?? $poolCost;
+                if ($method === 'weighted_average' && config('inventory.costing.weighted_average.basis', 'period') === 'batch') {
+                    // Batch basis: average of the open layers being consumed (the line's batch, if any) at their receipt cost.
+                    // The issue that empties them takes the pool's whole ledger value (closed-layer skew included), so qty 0 => value 0.
+                    [$layerQty, $layerValue] = $this->layerPool($line, $scopeType, $scopeId);
+                    $openQty = Decimal::sum($layers->pluck('remaining_qty'));
+                    if (Decimal::cmp($openQty, 0) > 0 && Decimal::cmp($layerValue, 0) >= 0) {
+                        $openValue = Decimal::sum($layers->map(fn(CostLayer $layer): string => Decimal::mul($layer->remaining_qty, $layer->exactUnitCost(), Decimal::INTERMEDIATE_SCALE)));
+                        $poolCost = Decimal::div($openValue, $openQty, Decimal::INTERMEDIATE_SCALE);
+                        $issueValue ??= Decimal::cmp($layerQty, $remaining) === 0
+                            ? $layerValue : Decimal::min(Decimal::mul($remaining, $poolCost), $layerValue);
+                    }
+                } elseif ($method === 'weighted_average') {
+                    $poolCost = $this->weightedAverageCost($line) ?? $poolCost;
                 }
                 // A finite positive stock pool is required even when FIFO negative stock is enabled.
                 (new MovingAverageDriver())->issue([['qty' => $balanceQty, 'unit_cost' => $poolCost]], $remaining);
@@ -839,6 +864,8 @@ final class PostingEngine
             }
 
             $taken = Decimal::min($remaining, $layer->remaining_qty);
+            // FIFO: capped by the layer's remaining value; the slice that empties the layer takes exactly what is left.
+            $layerValue = $costing && $averageCost === null ? $layer->sliceValue($taken) : null;
             $layer->remaining_qty = Decimal::sub($layer->remaining_qty, $taken);
             $layer->save();
             $last = Decimal::cmp($taken, $remaining) === 0;
@@ -846,7 +873,9 @@ final class PostingEngine
             $bonus = $last ? Decimal::sub($bonusQuantity, $issuedBonus)
                 : Decimal::div(Decimal::mul($bonusQuantity, $taken, Decimal::INTERMEDIATE_SCALE), $totalQuantity);
             $unitCost = $costing ? ($averageCost ?? Decimal::of($layer->unit_cost)) : '0';
-            $amount = $last && $issueValue !== null ? Decimal::sub($issueValue, $issuedAmount) : Decimal::mul($taken, $unitCost);
+            $amount = $last && $issueValue !== null
+                ? Decimal::max(Decimal::sub($issueValue, $issuedAmount), 0)
+                : ($layerValue ?? Decimal::mul($taken, $unitCost));
             $this->appendLedger($line, 'out', $taken, $unitCost, $layer->getKey(), $bonus, $amount);
             $issuedAmount = Decimal::add($issuedAmount, $amount);
             $issuedBonus = Decimal::add($issuedBonus, $bonus);

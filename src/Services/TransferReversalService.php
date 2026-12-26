@@ -74,7 +74,7 @@ final class TransferReversalService
                 $bonus = $this->sixDecimals($input->qtyBonus);
                 $discount = $this->sixDecimals($input->discountPerUnit);
                 if ($qty === null || Decimal::cmp($qty, 0) <= 0
-                    || $bonus === null || Decimal::cmp($bonus, 0) !== 0 || $input->meta !== [] || $input->unitCost !== null
+                    || $bonus === null || Decimal::cmp($bonus, 0) !== 0 || $input->meta !== [] || $input->unitCost !== null || $input->totalCost !== null
                     || $input->warehouseId === $data->targetWarehouseId || $input->transactionPrice !== null
                     || $discount === null || Decimal::cmp($discount, 0) !== 0) {
                     throw new \DomainException('Transfer requires positive six-decimal quantities, distinct warehouses, and no cost/bonus/metadata override.');
@@ -94,15 +94,17 @@ final class TransferReversalService
                         throw new \DomainException('Transfer requires untracked positive cost layers.');
                     }
                     $qty = Decimal::min($remaining, $layer->remaining_qty);
+                    // The destination receives exactly the value consumed at the source.
+                    $amount = $layer->sliceValue($qty);
                     $layer->remaining_qty = Decimal::sub($layer->remaining_qty, $qty);
                     $layer->save();
                     $target = CostLayer::create([
                         'item_id' => $input->itemId, 'scope_type' => 'warehouse', 'scope_id' => $data->targetWarehouseId,
-                        'received_qty' => $qty, 'remaining_qty' => $qty, 'unit_cost' => $layer->unit_cost,
+                        'received_qty' => $qty, 'remaining_qty' => $qty, 'unit_cost' => Decimal::div($amount, $qty),
                         'received_at' => $data->trxDate, 'source_document_id' => $document->id,
                     ]);
-                    $this->entry($out, 'out', $qty, $layer->unit_cost, (int) $layer->id, method: 'fifo');
-                    $this->entry($in, 'in', $qty, $layer->unit_cost, (int) $target->id, method: 'fifo');
+                    $this->entry($out, 'out', $qty, $layer->unit_cost, (int) $layer->id, amount: $amount, method: 'fifo');
+                    $this->entry($in, 'in', $qty, $target->unit_cost, (int) $target->id, amount: $amount, method: 'fifo');
                     $remaining = Decimal::sub($remaining, $qty);
                 }
                 if (Decimal::cmp($remaining, 0) > 0) {
@@ -175,7 +177,7 @@ final class TransferReversalService
             }
             foreach (DocumentLine::query()->where('document_id', $original->id)->orderBy('line_no')->get() as $oldLine) {
                 $meta = (array) ($oldLine->meta ?? []);
-                if (array_diff(array_keys($meta), ['_kit', '_kit_cost']) !== []) {
+                if (array_diff(array_keys($meta), ['_kit', '_kit_cost', '_total_cost']) !== []) {
                     throw new \DomainException('Reversal of custom line metadata is not supported.');
                 }
                 if (Item::query()->whereKey($oldLine->item_id)->value('item_type') === 'kit') {
