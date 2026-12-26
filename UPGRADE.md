@@ -5,7 +5,9 @@
 Minor release, no API, config, migration or event change.
 
 - Requires PHP ^8.3 and Laravel 12 or 13. Composer keeps PHP 8.2 hosts on 4.3.x.
-- New dependency `elgibor-solution/laravel-support` ^1.0 (installed automatically) and command
+- New dependency `elgibor-solution/laravel-support` ^1.1 (installed automatically). It conflicts with
+  `dedoc/scramble <0.13`: apps still on Scramble 0.12 stay on 4.3.x until they upgrade Scramble.
+- New command
   `php artisan inventory:install` (publishes `inventory-config`, keeps an existing file unless `--force`).
 - `IMPLEMENTATION_TODO.md`, `docs/ECOSYSTEM_RELEASE.md`, `tools/release-preflight.php` and the
   `composer release:preflight` script were removed. Open work: [docs/ROADMAP.md](docs/ROADMAP.md) and the GitHub

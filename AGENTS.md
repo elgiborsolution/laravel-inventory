@@ -131,7 +131,7 @@ Null bridges post without external calls. Run the real migrations (SQLite works)
 - Both bridges absent or disabled must not change stock-posting results (Null bridges).
 - Released migrations are immutable: new migration for schema changes, with rerun-safe guards (no
   `Schema::hasForeignKey`, it is missing on older Laravel 12).
-- Depends on `elgibor-solution/laravel-support` ^1.0 (only `InstallsPackage` for `inventory:install`); no routes,
+- Depends on `elgibor-solution/laravel-support` ^1.1 (only `InstallsPackage` for `inventory:install`); no routes,
   no envelope, no tenancy resolver: the tenant is the caller-supplied `DocumentData::$tenantIdentity`.
 
 ## Working on this repo

@@ -59,7 +59,8 @@ Setelah maintainer menerbitkan rilis bundled dan metadata Packagist diperbarui:
 
 ```bash
 composer require "elgibor-solution/laravel-inventory" --prefer-dist
-php artisan vendor:publish --tag=inventory-config
+php artisan inventory:install   # publish inventory-config + langkah berikutnya; aman diulang, --force menimpa
+# atau: php artisan vendor:publish --tag=inventory-config
 php artisan config:clear
 php artisan migrate
 php artisan inventory:modules

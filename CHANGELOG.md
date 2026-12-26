@@ -9,7 +9,7 @@ Minor release, no API change. Upgrade notes: [UPGRADE.md](UPGRADE.md#from-43-to-
 
 ### Added
 - `php artisan inventory:install [--force]`: publishes `inventory-config` (an existing file is kept unless
-  `--force`) and prints the next steps. Built on `elgibor-solution/laravel-support` ^1.0 (new dependency).
+  `--force`) and prints the next steps. Built on `elgibor-solution/laravel-support` ^1.1 (new dependency).
 - `UPGRADE.md` (the README "Upgrading" notes moved there), `docs/ROADMAP.md`, `.github/dependabot.yml`,
   `.github/CODEOWNERS` (no required review).
 
