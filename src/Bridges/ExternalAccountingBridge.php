@@ -54,9 +54,6 @@ final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccou
         if ($payload === null) {
             return null;
         }
-        if ($document->document_type === 'warehouse_transfer') {
-            $this->assertTransferLegsDiffer($payload['items']);
-        }
         // Idempotent per source document: a retry or re-sync never creates a second journal.
         $existing = $this->gateway->findOriginalJournalId($payload['source_type'], $payload['source_id']);
         if ($existing !== null) {
@@ -68,8 +65,16 @@ final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccou
         return $document->getConnection()->transaction(function () use ($document, $payload, $data): string {
             Document::query()->whereKey($document->getKey())->lockForUpdate()->firstOrFail();
 
-            return $this->gateway->findOriginalJournalId($payload['source_type'], $payload['source_id'])
-                ?? $this->gateway->post($payload, $data->tenantIdentity);
+            $existing = $this->gateway->findOriginalJournalId($payload['source_type'], $payload['source_id']);
+            if ($existing !== null) {
+                return $existing;
+            }
+            // Only a new journal is checked: a re-sync returns the existing one even if the mapping changed.
+            if ($document->document_type === 'warehouse_transfer') {
+                $this->assertTransferLegsDiffer($payload['items']);
+            }
+
+            return $this->gateway->post($payload, $data->tenantIdentity);
         });
     }
 

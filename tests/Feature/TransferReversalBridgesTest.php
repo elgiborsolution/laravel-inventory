@@ -286,3 +286,19 @@ it('falls back to the 4.2 defaults when the published config predates them, keep
     (new ESolution\Inventory\InventoryServiceProvider(app()))->register();
     expect(app(ServiceCodeResolver::class)->resolve('warehouse_transfer'))->toBeNull();
 });
+
+it('returns the existing transfer journal on re-sync even after the mapping changed', function (): void {
+    $gateway = bridgeAccounting();
+    config(['inventory.accounting.warehouse_inventory_accounts' => [1 => 'ACC-INV-1', 2 => 'ACC-INV-2']]);
+    bridgeReceipt();
+    $transfer = bridgeTransfer()->refresh();
+    $gateway->mappingKeys = [
+        'stock_transfer_inventory_d' => ['is_dynamic' => false, 'account_id' => 'ACC-FIXED'],
+        'stock_transfer_inventory_k' => ['is_dynamic' => false, 'account_id' => 'ACC-FIXED'],
+    ];
+
+    expect($transfer->accounting_journal_id)->toBe('journal-2')
+        ->and(app(InventoryManager::class)->syncAccounting($transfer->id))->toBe('journal-2')
+        ->and($transfer->refresh()->accounting_error)->toBeNull()
+        ->and($gateway->posts)->toHaveCount(2);
+});

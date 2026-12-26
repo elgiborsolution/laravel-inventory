@@ -22,7 +22,8 @@ All notable changes to this project are documented here. The format follows
 - Transfer mapping keys must be dynamic (`is_dynamic`). Otherwise laravel-accounting ignores the
   per-warehouse account. The in-transaction validation and `inventory:accounting:validate` reject
   non-dynamic keys. At posting time, the optional `Contracts\InspectsMappingKeys` gateway check
-  refuses a journal whose two legs would book one account and records the error.
+  refuses a new journal whose two legs would book one account and records the error. A re-sync of
+  an already journaled transfer returns the existing journal.
 - A reversal reverses the whole original journal, including AP and tax lines. `tenantIdentity` is not
   passed to `JournalService::reverse()`: hosts must resolve the tenant before calling `reverse()`.
 - A config published before 4.2.0 gets the new nested defaults
