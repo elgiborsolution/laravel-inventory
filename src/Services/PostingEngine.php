@@ -629,7 +629,7 @@ final class PostingEngine
      * `period` = (opening balance before the period + receipts in the period up to the document date, excluding
      * reversals and reversed documents)
      * over the same quantities, period = the organization's inventory calendar row, else the calendar month;
-     * (`batch` basis is priced in issue() from layerPool()).
+     * (`batch` basis = average of the open cost layers being consumed, priced in issue()).
      * Returned at the intermediate scale so issue amounts round once.
      */
     private function weightedAverageCost(DocumentLine $line): ?string
@@ -836,11 +836,13 @@ final class PostingEngine
                 }
                 $poolCost = Decimal::cmp($balanceQty, 0) > 0 ? Decimal::div($balanceValue, $balanceQty, Decimal::INTERMEDIATE_SCALE) : '0';
                 if ($method === 'weighted_average' && config('inventory.costing.weighted_average.basis', 'period') === 'batch') {
-                    // Batch basis: remaining value / remaining qty of the layers being consumed (the line's batch, if any).
-                    // The value covers closed layers too, so it always matches the quantity left and an emptying issue takes it all.
+                    // Batch basis: average of the open layers being consumed (the line's batch, if any) at their receipt cost.
+                    // The issue that empties them takes the pool's whole ledger value (closed-layer skew included), so qty 0 => value 0.
                     [$layerQty, $layerValue] = $this->layerPool($line, $scopeType, $scopeId);
-                    if (Decimal::cmp($layerQty, 0) > 0 && Decimal::cmp($layerValue, 0) >= 0) {
-                        $poolCost = Decimal::div($layerValue, $layerQty, Decimal::INTERMEDIATE_SCALE);
+                    $openQty = Decimal::sum($layers->pluck('remaining_qty'));
+                    if (Decimal::cmp($openQty, 0) > 0 && Decimal::cmp($layerValue, 0) >= 0) {
+                        $openValue = Decimal::sum($layers->map(fn(CostLayer $layer): string => Decimal::mul($layer->remaining_qty, $layer->exactUnitCost(), Decimal::INTERMEDIATE_SCALE)));
+                        $poolCost = Decimal::div($openValue, $openQty, Decimal::INTERMEDIATE_SCALE);
                         $issueValue ??= Decimal::cmp($layerQty, $remaining) === 0
                             ? $layerValue : Decimal::min(Decimal::mul($remaining, $poolCost), $layerValue);
                     }

@@ -4,7 +4,7 @@ return [
     'organization' => ['levels' => ['holding' => false, 'company' => false, 'business_unit' => false, 'branch' => true, 'outlet' => false, 'department' => false, 'warehouse' => true]],
     'storage' => ['levels' => ['warehouse' => true, 'zone' => false, 'aisle' => false, 'rack' => true, 'shelf' => false, 'bin' => false, 'pallet' => false]],
     // Per item/location overrides: inv_policy_overrides rows with policy_type "costing" and value {"method": ...}.
-    // weighted_average.basis: "period" (inventory calendar period, else calendar month) or "batch" (remaining value of the layers being consumed, per batch).
+    // weighted_average.basis: "period" (inventory calendar period, else calendar month) or "batch" (open layers).
     'costing' => ['default_method' => 'fifo', 'scope' => 'warehouse', 'negative_stock_cost' => 'last_known', 'weighted_average' => ['basis' => 'period']],
     'inventory_model' => ['default' => 'standard'],
     // Bundle/Kit (item_type "kit"): receiving a kit explodes it into component receipts only when enabled.

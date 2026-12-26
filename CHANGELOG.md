@@ -22,10 +22,9 @@ All notable changes to this project are documented here. The format follows
 - Warehouse transfers carry the exact value consumed at the source to the destination, so the network
   value is conserved.
 - Batch-basis Weighted Average left a batch at quantity 0 with a non-zero value when its layers had
-  different costs. It now prices an issue at the remaining value ÷ remaining quantity of the layers being
-  consumed (the line's batch, if any), and the issue that empties them takes the exact remainder. Values
-  are conserved, so after a partial issue the average no longer reverts to the open layers' receipt costs
-  (10 @ 40 + 10 @ 50, issue 5, then issue 10: 450.000000, previously 466.666667).
+  different costs. Issues are still priced at the average of the open layers being consumed (exact receipt
+  cost); the issue that empties the batch or pool now takes its whole remaining value, so quantity 0 means
+  value 0 and no value goes negative.
 
 ## [4.0.0] - 2026-12-25
 

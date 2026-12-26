@@ -133,8 +133,7 @@ Average memakai nilai ledger tersisa dibagi kuantitas dalam scope gudang/rak;
 lapisan fisik tetap dipilih menurut aturan tracking dan tidak menjadi sumber HPP
 Moving Average. Histori ledger tidak diubah. Weighted Average (`weighted_average`)
 menilai issue dari agregat periode (kalender inventori, atau bulan kalender) atau
-dari nilai sisa layer yang dikonsumsi, per batch bila baris membawa batch
-(`inventory.costing.weighted_average.basis = batch`); lihat README.
+dari layer terbuka (`inventory.costing.weighted_average.basis = batch`); lihat README.
 
 ### Purchase and sales prices
 
