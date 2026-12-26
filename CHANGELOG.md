@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format follows
   The optional `Contracts\FindsReversalJournal` gateway interface (implemented by the laravel-accounting
   gateway) makes the retry idempotent. An original whose journal is pending or failed must be synced
   before it can be reversed.
+- A rejected reversal is always cancelled (terminal). A cancelled reversal releases the original
+  (`reversal_of_id` and its idempotency key move to `_cancelled_reversal` meta), so the original can be
+  reversed again by a new request. Only one pending or posted reversal per document is allowed, enforced
+  by the unique `reversal_of_id` index and the original's row lock.
 
 ### Fixed
 - Receiving a serial that is already in stock is rejected. It used to move the serial silently.

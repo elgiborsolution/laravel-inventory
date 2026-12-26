@@ -321,6 +321,22 @@ final class TransferReversalService
     }
 
     /**
+     * Detach a cancelled reversal from its original: the unique reversal_of_id then covers only active
+     * (pending or posted) reversals, and the idempotency key is free for a new request. The link stays in
+     * source_id and in the `_cancelled_reversal` meta.
+     */
+    public static function releaseCancelledReversal(Document $document): void
+    {
+        $document->forceFill([
+            'meta' => array_merge((array) ($document->meta ?? []), ['_cancelled_reversal' => [
+                'reversal_of_id' => $document->reversal_of_id, 'external_id' => $document->external_id,
+            ]]),
+            'reversal_of_id' => null,
+            'external_id' => null,
+        ])->save();
+    }
+
+    /**
      * Ask the approval bridge (module = document type) once the document is SUBMITTED. Only a configured
      * workflow pauses it; an installed approval package without a workflow for the type lets it post.
      *

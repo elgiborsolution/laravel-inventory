@@ -162,6 +162,42 @@ it('pauses a reversal for a configured approval workflow and reverses on approva
         ->and(app(InventoryManager::class)->availability(1, 1)->onHandQty)->toBe('0.000000');
 });
 
+it('treats a rejected reversal as terminal so the original can be reversed again', function (): void {
+    config(['inventory.approval.rejection_status_map.reversal' => 'draft']);
+    $receipt = bridgeReceipt();
+    $approval = bridgeApproval();
+    $approval->requireApproval();
+    $rejected = app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'wrong supplier'));
+    $rejected->forceFill(['approval_status' => 'rejected'])->save();
+
+    expect($rejected->refresh()->status->value)->toBe('cancelled')
+        ->and($rejected->reversal_of_id)->toBeNull()
+        ->and($rejected->source_id)->toBe((string) $receipt->id)
+        ->and($rejected->meta['_cancelled_reversal'])->toEqual(['reversal_of_id' => $receipt->id, 'external_id' => 'reversal:' . $receipt->id]);
+
+    // The same default key is free again; the new request pauses, is approved and posts.
+    $again = app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'wrong supplier'));
+    expect($again->id)->not->toBe($rejected->id)
+        ->and($again->status->value)->toBe('waiting_approval');
+    $again->forceFill(['approval_status' => 'approved'])->save();
+    expect($again->refresh()->status->value)->toBe('posted')
+        ->and($receipt->refresh()->status->value)->toBe('reversed');
+
+    // Once one is posted, a new request is rejected and an identical retry returns it.
+    expect(fn() => app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'again', 'REV-NEW')))->toThrow(DomainException::class);
+    expect(app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'wrong supplier'))->id)->toBe($again->id)
+        ->and(Document::query()->where('document_type', 'reversal')->count())->toBe(2);
+});
+
+it('rejects a second active reversal while one is pending approval', function (): void {
+    $receipt = bridgeReceipt();
+    bridgeApproval()->requireApproval();
+    $pending = app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'first'));
+
+    expect(fn() => app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'second', 'REV-2')))->toThrow(DomainException::class)
+        ->and(Document::query()->where('reversal_of_id', $receipt->id)->pluck('id')->all())->toBe([$pending->id]);
+});
+
 it('reverses the original journal through the accounting reversal API, leaving the original untouched', function (): void {
     $gateway = bridgeAccounting();
     $receipt = bridgeReceipt()->refresh();

@@ -115,6 +115,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `transfer(ESolution\Inventory\DTO\TransferData $data): ESolution\Inventory\Models\Document`
   - `reverse(ESolution\Inventory\DTO\ReversalRequest $request): ESolution\Inventory\Models\Document`
   - `resumeApproved(int $documentId): ESolution\Inventory\Models\Document`
+  - `releaseCancelledReversal(ESolution\Inventory\Models\Document $document): void`
 - [ESolution\Inventory\Services\WorkflowEngine](../src/Services/WorkflowEngine.php)
   - `transition(ESolution\Inventory\Models\Document $document, ESolution\Inventory\Enums\DocumentStatus $to, array $actor [optional]): void`
   - `onTransition(string $type, callable $hook): void`

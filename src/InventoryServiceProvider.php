@@ -18,6 +18,7 @@ use ESolution\Inventory\Contracts\ApprovalBridge;
 use ESolution\Inventory\Contracts\ApprovalWorkflowGateway;
 use ESolution\Inventory\Contracts\DocumentTypeRegistry;
 use ESolution\Inventory\Contracts\MovementPolicyRegistry;
+use ESolution\Inventory\Enums\DocumentStatus;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Observers\DocumentApprovalObserver;
 use ESolution\Inventory\Services\ConfigurationDepthResolver;
@@ -31,6 +32,7 @@ use ESolution\Inventory\Services\ResumeApprovedDocument;
 use ESolution\Inventory\Services\StockAvailabilityService;
 use ESolution\Inventory\Services\StockCardManager;
 use ESolution\Inventory\Services\TrackingPolicy;
+use ESolution\Inventory\Services\TransferReversalService;
 use ESolution\Inventory\Services\WorkflowEngine;
 use ESolution\Inventory\Support\ApprovalPackageInspector;
 use ESolution\Inventory\Support\DocumentTypeDefinition;
@@ -92,7 +94,17 @@ final class InventoryServiceProvider extends ServiceProvider
 
         $this->app->singleton(ConfigurationDepthResolver::class);
         $this->app->singleton(PolicyEngine::class);
-        $this->app->singleton(WorkflowEngine::class);
+        $this->app->singleton(WorkflowEngine::class, function (): WorkflowEngine {
+            $workflow = new WorkflowEngine();
+            // A rejected or cancelled reversal is terminal and frees its original for a new reversal request.
+            $workflow->onTransition('reversal', function (Document $document, string $from, string $to): void {
+                if ($to === DocumentStatus::CANCELLED->value) {
+                    TransferReversalService::releaseCancelledReversal($document);
+                }
+            });
+
+            return $workflow;
+        });
         $this->app->singleton(StockCardManager::class);
         $this->app->singleton(TrackingPolicy::class);
         $this->app->singleton(StockAvailabilityService::class);

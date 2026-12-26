@@ -466,7 +466,8 @@ For atomic standard FIFO warehouse transfers and exact-cost corrections, see
 Accounting and Approval bridges: they pause only for a configured approval workflow, a transfer
 journals only between different warehouse inventory accounts
 (`inventory.accounting.warehouse_inventory_accounts`), and a reversal posts the reversal of the
-original journal.
+original journal. A rejected or cancelled reversal is terminal and does not block a new
+reversal request; only one pending or posted reversal per document is allowed.
 
 This is an unreleased development baseline. See the
 [ecosystem installation and release runbook](docs/ECOSYSTEM_RELEASE.md),

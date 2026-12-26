@@ -51,8 +51,11 @@ $reversal = Inventory::reverse(new ReversalRequest(
   With approval-flow installed but no workflow for the type, it posts directly. A paused document
   waits in `waiting_approval` with no stock effects; a transfer keeps its request in the
   `_transfer` document meta. On approval `ResumeApprovedDocument` executes it in one transaction,
-  re-checking availability and layers at that point. A rejected reversal keeps its
-  `reversal_of_id`, so that original cannot be reversed again through this service.
+  re-checking availability and layers at that point. A rejected reversal is always
+  `cancelled` (terminal, whatever `rejection_status_map` says). A cancelled reversal releases its
+  `reversal_of_id` and idempotency key (kept in `_cancelled_reversal` meta and `source_id`), so a new
+  reversal request for the original is allowed. The unique `reversal_of_id` index and the original's
+  row lock still allow only one active (pending or posted) reversal.
 - Accounting (since 4.2.0): see "Accounting" below. Unsupported movement policies,
   costing methods, tracking, locations and cost overrides are rejected before committing effects.
 - Reversal supports posted `purchase_receipt`, `positive_adjustment`,
