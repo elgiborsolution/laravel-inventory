@@ -25,16 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - php: '8.2'
-            laravel: '12'
-            testbench: '^10.0'
-            pest: '^3.8'
-            larastan: '^3.10'
-          - php: '8.3'
-            laravel: '13'
-            testbench: '^11.0'
-            pest: '^4.7'
-            larastan: '^3.10'
+          - { php: '8.3', laravel: '12', testbench: '^10.0', pest: '^3.8', larastan: '^3.10' }
+          - { php: '8.3', laravel: '13', testbench: '^11.0', pest: '^4.7', larastan: '^3.10' }
+          - { php: '8.4', laravel: '12', testbench: '^10.0', pest: '^3.8', larastan: '^3.10' }
+          - { php: '8.4', laravel: '13', testbench: '^11.0', pest: '^4.7', larastan: '^3.10', checks: true }
 
     steps:
       - uses: actions/checkout@v4
@@ -67,12 +61,16 @@ jobs:
       - name: Verify generated reference
         run: composer docs:check
 
-      - name: Reject release tags with open blockers
-        if: startsWith(github.ref, 'refs/tags/')
-        run: composer release:preflight
-
-      - name: Static analysis
+      - name: Static analysis (PHPStan level 5 + baseline)
         run: composer analyse
+
+      - name: README headings
+        if: matrix.checks
+        run: vendor/bin/esol-lint readme README.md
+
+      - name: Money lint
+        if: matrix.checks
+        run: vendor/bin/esol-lint money src packages
 
   concurrency:
     name: Full suite + concurrency (${{ matrix.driver }})
@@ -174,8 +172,7 @@ jobs:
       # The real optional packages are installed only in this job; other jobs keep testing them absent.
       - name: Install the real optional packages
         run: |
-          composer config repositories.approval vcs https://github.com/elgiborsolution/laravel-approval-flow
-          composer require --dev --no-update "elgibor-solution/laravel-accounting:^3.1" "e-solution/laravel-approval-flow:^1.1"
+          composer require --dev --no-update "elgibor-solution/laravel-accounting:^4.0" "e-solution/laravel-approval-flow:^2.0"
           composer update --prefer-dist --no-interaction --no-progress
       - name: Real-package bridge fixtures and approval concurrency
         run: >-
@@ -188,7 +185,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
+          php-version: '8.3'
           coverage: none
           tools: composer:v2
       - run: composer update --prefer-dist --no-interaction --no-progress

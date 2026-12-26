@@ -1,5 +1,6 @@
 includes:
     - vendor/larastan/larastan/extension.neon
+    - phpstan-baseline.neon
 
 parameters:
     bootstrapFiles:
@@ -17,7 +18,7 @@ parameters:
         - packages/project/src
         - packages/retail/src
         - packages/wms/src
-    level: 3
+    level: 5
     tmpDir: .phpstan.cache
     databaseMigrationsPath:
         - database/migrations

@@ -268,7 +268,7 @@ tidak diubah atau dikoreksi otomatis.
 
 Bagian ini adalah referensi service PHP, bukan daftar endpoint HTTP. Gunakan
 `ESolution\Inventory\Facades\Inventory` atau `app(InventoryManager::class)`.
-Contoh ID harus diganti dengan master pada database host. PHP minimal 8.2,
+Contoh ID harus diganti dengan master pada database host. PHP minimal 8.3,
 migration Core selesai, dan hak akses organisasi/gudang diperiksa oleh host.
 Contoh tanpa penjelasan khusus menggunakan Accounting/Approval nonaktif.
 
@@ -476,7 +476,7 @@ posting pada Transaction stock card di atas.
 - [Transfer/reversal: payload dan hasil](TRANSFER_REVERSAL.md#input-dan-hasil-service).
 - [Approval: hasil submit dan resume](APPROVAL_BRIDGE.md#contoh-input-dan-hasil).
 - [Accounting: payload gateway](ACCOUNTING_BRIDGE.md#contoh-payload-dan-hasil-gateway).
-- [Service internal dan extension points](ECOSYSTEM_RELEASE.md#referensi-service-internal).
+- [Service internal dan extension points](INSTALLATION.md#16-referensi-service-internal).
 - [Retail](../packages/retail/README.md#contoh-service), [WMS](../packages/wms/README.md#contoh-service),
   [Manufacturing](../packages/manufacturing/README.md#contoh-service), [Healthcare](../packages/healthcare/README.md#contoh-service),
   [Food](../packages/food/README.md#contoh-service), [Asset](../packages/asset/README.md#contoh-service),

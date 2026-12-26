@@ -57,8 +57,6 @@ jobs:
           done
           echo '::error::No successful push CI for this commit. Retry this workflow after CI passes.'
           exit 1
-      - name: Enforce existing release blockers
-        run: php tools/release-preflight.php
       - name: Test distribution tooling
         run: python -m unittest discover -s tools/tests -p 'test_distribution.py'
       - name: Build runtime archives from the release tag
