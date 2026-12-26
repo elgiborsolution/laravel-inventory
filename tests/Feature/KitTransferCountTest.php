@@ -79,12 +79,13 @@ it('respects component reservations on a kit transfer', function (): void {
 });
 
 it('counts kits as component count lines with a per-component variance', function (): void {
+    // toEqual: MySQL JSON columns do not keep key order.
     kitStock();
     $count = kitPost('stock_count', [new LineData(10, 1, 1, 2)], 'COUNT-KIT');
     $line = fn(int $itemId) => DocumentLine::query()->where('document_id', $count->id)->where('item_id', $itemId)->sole();
 
-    expect($line(1)->meta['_stock_count'])->toBe(['counted_qty' => '4.000000', 'system_qty' => '7.000000', 'difference' => '-3.000000'])
-        ->and($line(3)->meta['_stock_count'])->toBe(['counted_qty' => '2.000000', 'system_qty' => '4.000000', 'difference' => '-2.000000'])
+    expect($line(1)->meta['_stock_count'])->toEqual(['counted_qty' => '4.000000', 'system_qty' => '7.000000', 'difference' => '-3.000000'])
+        ->and($line(3)->meta['_stock_count'])->toEqual(['counted_qty' => '2.000000', 'system_qty' => '4.000000', 'difference' => '-2.000000'])
         ->and(kitBalance(1, 1)[0])->toBe('4.000000')
         ->and(kitBalance(3, 1)[0])->toBe('2.000000')
         ->and(StockLedger::query()->where('item_id', 10)->exists())->toBeFalse();
@@ -118,7 +119,7 @@ it('requires per-component batch tracking in the kit line meta for issue, transf
         ->and(kitBalance(3, 2))->toBe(['1.000000', '2.000000'])
         // Batch 70 at warehouse 1: 6 - 1 issued - 1 transferred = 4 on hand, counted 3.
         ->and(DocumentLine::query()->where('document_id', $count->id)->where('item_id', 3)->sole()->meta['_stock_count'])
-        ->toBe(['counted_qty' => '3.000000', 'system_qty' => '4.000000', 'difference' => '-1.000000']);
+        ->toEqual(['counted_qty' => '3.000000', 'system_qty' => '4.000000', 'difference' => '-1.000000']);
 });
 
 it('requires one serial per unit for a serial-tracked component', function (): void {
