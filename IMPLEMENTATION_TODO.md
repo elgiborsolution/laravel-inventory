@@ -1,10 +1,13 @@
 # Inventory Ecosystem — Master Implementation Checklist
 
-> Status: planning baseline  
-> Strategy: greenfield implementation in the existing repository  
+> Status: Core released (3.1.0 onward; current release in CHANGELOG.md). Every P0, acceptance-criterion,
+> gate and blocker entry in scope is checked, so `composer release:preflight` passes. Remaining `- [ ]`
+> items are P1/P2 follow-up work, not release blockers.  
+> Purpose: release register read by `tools/release-preflight.php`; keep the checkbox format.  
 > Composer package: `elgibor-solution/laravel-inventory`  
 > PHP namespace: `ESolution\Inventory`  
-> Sources of truth: `D:\Project\flow_inventory\PRD`, `D:\Project\flow_inventory\TSD`, and `developer_guide.md`
+> Requirement IDs (PRD/TSD/AC) refer to the original product and technical specifications, which are kept
+> outside this repository.
 
 ## How to Use This Checklist
 

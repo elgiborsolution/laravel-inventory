@@ -252,6 +252,11 @@ final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccou
                 }
                 $refund = Decimal::add($refund, Decimal::mul($line->qty, $net));
             }
+            // Accounting rounds each line to its scale before the balance check; round refund and cost first
+            // so gain/loss (their difference) absorbs the remainder and the journal balances.
+            $scale = max(0, (int) config('accounting.money.scale', 2));
+            $refund = Decimal::round(Decimal::round($refund, $scale));
+            $out = Decimal::round(Decimal::round($out, $scale));
             $amounts = [
                 'payable_debit' => $refund, 'inventory_credit' => $out,
                 'gain_credit' => Decimal::max(0, Decimal::sub($refund, $out)), 'loss_debit' => Decimal::max(0, Decimal::sub($out, $refund)),

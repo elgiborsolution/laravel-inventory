@@ -499,11 +499,10 @@ original journal. The reversal undoes the whole original journal, AP and tax lin
 dynamic; `inventory:accounting:validate` checks this. A rejected or cancelled reversal is terminal and does not block a new
 reversal request; only one pending or posted reversal per document is allowed.
 
-This is an unreleased development baseline. See the
-[ecosystem installation and release runbook](docs/ECOSYSTEM_RELEASE.md),
+See the [ecosystem installation and release runbook](docs/ECOSYSTEM_RELEASE.md),
 [generated API/schema reference](docs/SOURCE_REFERENCE.md), and
-[known release blockers](docs/RELEASE_NOTES.md). Passing implemented tests does
-not mean open TODO tests or the production release matrix are complete.
+[release notes and known limitations](docs/RELEASE_NOTES.md). `composer release:preflight`
+checks the release register `IMPLEMENTATION_TODO.md`; it does not replace the release evidence in the runbook.
 
 ```bash
 composer check

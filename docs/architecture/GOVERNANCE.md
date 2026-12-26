@@ -2,8 +2,8 @@
 
 ## Authority and Change Control
 
-The numbered documents under `D:\Project\flow_inventory\PRD` and
-`D:\Project\flow_inventory\TSD` are the specification of record. Read PRD-0 and
+The numbered PRD and TSD documents (kept outside this repository) are the
+specification of record. Read PRD-0 and
 TSD-0 before every package-specific pair. When documents conflict, the lower
 numbered governance document wins until it is amended; implementation must not
 silently choose a different behavior.
