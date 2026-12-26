@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.3.1] - 2026-12-26
+
+### Fixed
+- Migration `2026_12_25_000011_add_inventory_integrity_constraints` can be re-run after a partial
+  failure. MySQL DDL is not transactional, so a run that stopped halfway left some unique indexes,
+  foreign keys or CHECK constraints in place and the rerun failed on them. Each step now checks
+  whether its index, foreign key, CHECK constraint (MySQL/PostgreSQL) or trigger (SQLite) already
+  exists and only creates what is missing.
+
 ## [4.3.0] - 2026-12-26
 
 ### Added
