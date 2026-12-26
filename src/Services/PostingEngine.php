@@ -640,7 +640,7 @@ final class PostingEngine
         if (config('inventory.costing.weighted_average.basis', 'period') === 'batch') {
             (new WeightedAverageDriver())->issue($openLayers, $quantity);
             $layerQty = Decimal::sum(array_column($openLayers, 'qty'));
-            $layerValue = Decimal::sum(array_map(static fn(array $layer): string => Decimal::mul($layer['qty'], $layer['unit_cost']), $openLayers));
+            $layerValue = Decimal::sum(array_map(static fn(array $layer): string => Decimal::mul($layer['qty'], $layer['unit_cost'], Decimal::INTERMEDIATE_SCALE), $openLayers));
 
             return Decimal::div($layerValue, $layerQty, Decimal::INTERMEDIATE_SCALE);
         }
@@ -833,8 +833,16 @@ final class PostingEngine
                 $poolCost = Decimal::cmp($balanceQty, 0) > 0 ? Decimal::div($balanceValue, $balanceQty, Decimal::INTERMEDIATE_SCALE) : '0';
                 if ($method === 'weighted_average') {
                     $poolCost = $this->weightedAverageCost($line, $remaining, $layers->map(fn(CostLayer $layer): array => [
-                        'id' => (int) $layer->getKey(), 'qty' => Decimal::of($layer->remaining_qty), 'unit_cost' => Decimal::of($layer->unit_cost),
+                        'id' => (int) $layer->getKey(), 'qty' => Decimal::of($layer->remaining_qty), 'unit_cost' => $layer->exactUnitCost(),
                     ])->all()) ?? $poolCost;
+                    // Batch basis: an issue that empties the open layers takes their remaining value, so they end at exactly 0.
+                    if (config('inventory.costing.weighted_average.basis', 'period') === 'batch'
+                        && Decimal::cmp(Decimal::sum($layers->pluck('remaining_qty')), $remaining) === 0) {
+                        $layersValue = Decimal::sum($layers->map(fn(CostLayer $layer): string => $layer->remainingValue()));
+                        if (Decimal::cmp($layersValue, 0) >= 0) {
+                            $issueValue ??= $layersValue;
+                        }
+                    }
                 }
                 // A finite positive stock pool is required even when FIFO negative stock is enabled.
                 (new MovingAverageDriver())->issue([['qty' => $balanceQty, 'unit_cost' => $poolCost]], $remaining);

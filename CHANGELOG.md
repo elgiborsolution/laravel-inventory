@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
 - Kit receipt component shares sum exactly to the parent line total.
 - A FIFO issue that empties a cost layer takes the layer's remaining value, so consuming a whole layer
   returns exactly what it was received at.
+- Warehouse transfers carry the exact value consumed at the source to the destination, so the network
+  value is conserved.
+- Batch-basis Weighted Average values open layers from their exact receipt amount, and an issue that
+  empties the open layers takes their remaining value (3 units for 100.000000 issued 1+1+1 sum to 100.000000).
 
 ## [4.0.0] - 2026-12-25
 

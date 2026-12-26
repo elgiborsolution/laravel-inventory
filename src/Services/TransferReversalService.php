@@ -94,15 +94,17 @@ final class TransferReversalService
                         throw new \DomainException('Transfer requires untracked positive cost layers.');
                     }
                     $qty = Decimal::min($remaining, $layer->remaining_qty);
+                    // The destination receives exactly the value consumed at the source; emptying a layer takes its remaining value.
+                    $amount = Decimal::cmp($qty, $layer->remaining_qty) === 0 ? $layer->remainingValue() : Decimal::mul($qty, $layer->unit_cost);
                     $layer->remaining_qty = Decimal::sub($layer->remaining_qty, $qty);
                     $layer->save();
                     $target = CostLayer::create([
                         'item_id' => $input->itemId, 'scope_type' => 'warehouse', 'scope_id' => $data->targetWarehouseId,
-                        'received_qty' => $qty, 'remaining_qty' => $qty, 'unit_cost' => $layer->unit_cost,
+                        'received_qty' => $qty, 'remaining_qty' => $qty, 'unit_cost' => Decimal::div($amount, $qty),
                         'received_at' => $data->trxDate, 'source_document_id' => $document->id,
                     ]);
-                    $this->entry($out, 'out', $qty, $layer->unit_cost, (int) $layer->id, method: 'fifo');
-                    $this->entry($in, 'in', $qty, $layer->unit_cost, (int) $target->id, method: 'fifo');
+                    $this->entry($out, 'out', $qty, $layer->unit_cost, (int) $layer->id, amount: $amount, method: 'fifo');
+                    $this->entry($in, 'in', $qty, $target->unit_cost, (int) $target->id, amount: $amount, method: 'fifo');
                     $remaining = Decimal::sub($remaining, $qty);
                 }
                 if (Decimal::cmp($remaining, 0) > 0) {

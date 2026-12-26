@@ -3,6 +3,7 @@
 use ESolution\Inventory\DTO\DocumentData;
 use ESolution\Inventory\DTO\LineData;
 use ESolution\Inventory\DTO\ReversalRequest;
+use ESolution\Inventory\DTO\TransferData;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\StockLedger;
@@ -78,4 +79,34 @@ it('reverses an exact-total receipt to a zero value', function (): void {
     $reversal = app(InventoryManager::class)->reverse(new ReversalRequest($receipt->id, 'wrong supplier'));
 
     expect(exactAmount($reversal))->toBe('100.000000');
+});
+
+it('carries the exact outbound value of a transfer to the destination', function (): void {
+    DB::table('inv_organizations')->insert(['id' => 2, 'type' => 'warehouse', 'code' => 'BRANCH', 'name' => 'Branch']);
+    exactPost('purchase_receipt', new LineData(1, 1, 1, 3, totalCost: '100'), 'GR-EXACT');
+    exactPost('purchase_receipt', new LineData(1, 1, 1, 1, unitCost: 7), 'GR-LATER');
+    app(InventoryManager::class)->transfer(new TransferData(1, 2, '2026-09-01', 'TR-EXACT', [new LineData(1, 1, 1, 3)]));
+    $value = fn(int $warehouseId): string => StockLedger::signedTotals(StockLedger::query()->where('warehouse_id', $warehouseId))[1];
+
+    expect($value(2))->toBe('100.000000')
+        ->and($value(1))->toBe('7.000000')
+        ->and(exactAmount(exactPost('goods_issue', new LineData(1, 1, 2, 3), 'GI-BRANCH')))->toBe('100.000000');
+});
+
+it('values batch-basis weighted average issues from the exact layer value, the last taking the remainder', function (): void {
+    config(['inventory.costing.default_method' => 'weighted_average', 'inventory.costing.weighted_average.basis' => 'batch']);
+    DB::table('inv_items')->where('id', 1)->update(['tracking' => json_encode(['batch_required_on_receipt' => true])]);
+    DB::table('inv_batches')->insert([
+        ['id' => 71, 'item_id' => 1, 'batch_no' => 'B71', 'status' => 'available', 'created_at' => now(), 'updated_at' => now()],
+        ['id' => 72, 'item_id' => 1, 'batch_no' => 'B72', 'status' => 'available', 'created_at' => now(), 'updated_at' => now()],
+    ]);
+    exactPost('purchase_receipt', new LineData(1, 1, 1, 3, batchId: 71, totalCost: '100'), 'GR-B71');
+    // Another batch keeps the warehouse pool non-empty, so only the batch pool empties.
+    exactPost('purchase_receipt', new LineData(1, 1, 1, 1, unitCost: 7, batchId: 72), 'GR-B72');
+    $amounts = array_map(
+        fn(int $n): string => exactAmount(exactPost('goods_issue', new LineData(1, 1, 1, 1, batchId: 71), "GI-B71-{$n}")),
+        [1, 2, 3],
+    );
+
+    expect(Decimal::sum($amounts))->toBe('100.000000');
 });
