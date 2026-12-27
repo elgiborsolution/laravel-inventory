@@ -9,6 +9,6 @@ abstract class WmsTestCase extends TestCase
 {
     protected function getPackageProviders($app): array
     {
-        return [InventoryServiceProvider::class, WmsServiceProvider::class];
+        return [\ElgiborSolution\Support\SupportServiceProvider::class, InventoryServiceProvider::class, WmsServiceProvider::class];
     }
 }

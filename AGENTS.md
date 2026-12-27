@@ -50,7 +50,7 @@ Facade `ESolution\Inventory\Facades\Inventory` -> `Services\InventoryManager` (a
 Use these parameter names for named arguments (the facade `@method` tags match them).
 
 DTOs (`DTO\`), constructor parameters in order (`?` = nullable with default):
-- `DocumentData(string $type, int $organizationId, string $trxDate, array $lines, ?string $externalId, string $sourceType = 'inventory', ?string $sourceId, ?string $partyType, ?string $partyId, array $meta = [], array $additionalJournalLines = [], ?string $accountingServiceCode, mixed $tenantIdentity = null, string $approvalAction = 'create', array $approvalData = [], array $approvalMetadata = [], array $reservationConsumptions = [])`
+- `DocumentData(string $type, int $organizationId, string $trxDate, array $lines, ?string $externalId, string $sourceType = 'inventory', ?string $sourceId, ?string $partyType, ?string $partyId, array $meta = [], array $additionalJournalLines = [], ?string $accountingServiceCode, mixed $tenantIdentity = null, string $approvalAction = 'create', array $approvalData = [], array $approvalMetadata = [], array $reservationConsumptions = [], ?string $documentNo = null)`
 - `LineData(int $itemId, int $uomId, int $warehouseId, int|float|string $qty, ?int $storageLocationId, int|float|string $qtyBonus = 0.0, int|float|string|null $unitCost, ?int $batchId, ?int $serialId, array $meta = [], int|float|string|null $transactionPrice, int|float|string $discountPerUnit = 0.0, int|float|string|null $totalCost)`
 - `TransferData(int $organizationId, int $targetWarehouseId, string $trxDate, string $externalId, array $lines, string $sourceType = 'inventory', ?string $sourceId)`
 - `ReversalRequest(int $documentId, string $reason, ?string $externalId)` Models in `Models\` (tables `inv_*`).
@@ -76,6 +76,8 @@ Routes: none. The package registers no HTTP routes.
 - `accounting`: `enabled`, `connection`, `tenant_payload_key`, `document_mapping_keys`, `service_code_map`,
   `warehouse_inventory_accounts`.
 - `approval`: `register_approvable_types`, `rejection_status_map` (`draft` or `cancelled` per type).
+- `numbering`: `enabled` (default `false`), `default` format, one format per document type (`purchase_receipt`,
+  `warehouse_transfer`, `reversal`, ...). Tokens are laravel-support `Sequence` tokens plus `{TYPE}`.
 - `events.after_commit`: present but **not read by any code**. Events always dispatch after the outer transaction commits; setting it to `false` has no effect.
 
 ## Permissions
@@ -131,7 +133,14 @@ Null bridges post without external calls. Run the real migrations (SQLite works)
 - Both bridges absent or disabled must not change stock-posting results (Null bridges).
 - Released migrations are immutable: new migration for schema changes, with rerun-safe guards (no
   `Schema::hasForeignKey`, it is missing on older Laravel 12).
-- Depends on `elgibor-solution/laravel-support` ^1.1 (only `InstallsPackage` for `inventory:install`); no routes,
+- **Numbering** (`Services\DocumentNumbering`): a caller `documentNo` is stored verbatim and draws no counter. Otherwise,
+  when `numbering.enabled`, the number comes from `Sequence::next($format, (string) organization_id, trxDate)` inside
+  the posting transaction, after the locking reads and before `Document::create`, so a rollback releases it. Never
+  draw it outside the transaction, use `nextWithGaps`, or omit the tenant (queued jobs would share the `''`
+  counter). A null `documentNo` is excluded from the idempotency hash (4.4 hashes stay valid). Module records with
+  caller-supplied numbers (library, manufacturing, asset, ...) are not auto-numbered: their number is the retry key.
+- Depends on `elgibor-solution/laravel-support` ^1.2 (`InstallsPackage` for `inventory:install`, `Sequence` for
+  numbering); no routes,
   no envelope, no tenancy resolver: the tenant is the caller-supplied `DocumentData::$tenantIdentity`.
 
 ## Working on this repo

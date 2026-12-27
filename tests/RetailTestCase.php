@@ -9,6 +9,6 @@ abstract class RetailTestCase extends TestCase
 {
     protected function getPackageProviders($app): array
     {
-        return [InventoryServiceProvider::class, RetailServiceProvider::class];
+        return [\ElgiborSolution\Support\SupportServiceProvider::class, InventoryServiceProvider::class, RetailServiceProvider::class];
     }
 }

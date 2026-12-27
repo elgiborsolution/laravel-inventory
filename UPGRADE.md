@@ -1,5 +1,23 @@
 # Upgrade guide
 
+## From 4.4 to 4.5
+
+Minor release. Existing calls behave as before: numbering is off by default and `DocumentData::$documentNo` is
+optional.
+
+- Requires `elgibor-solution/laravel-support` ^1.2 (installed automatically).
+- Run `php artisan migrate`: adds `inv_documents.document_no` (nullable, unique per organization) and the
+  `elgibor_sequences` counter table from laravel-support.
+- To number documents automatically, set `inventory.numbering.enabled` to `true` (copy the new `numbering` block
+  into your published `config/inventory.php`; a block without `default` gets the package default). Formats are per document type (`numbering.<type>`, fallback
+  `numbering.default`); tokens are those of laravel-support's `Sequence` (`{YEAR}`, `{YY}`, `{MONTH}`, `{DAY}`,
+  `{SEQ:n}`, plus `{TYPE}`). Counters are per organization and keyed by the expanded format, so `{MONTH}` resets
+  the series every month.
+- While enabled, postings of the same type, organization and period wait for each other on the counter row until
+  commit. Leave it off if you number documents yourself.
+- Passing `documentNo` stores that number unchanged (with or without numbering enabled); it must be unique per
+  organization.
+
 ## From 4.3 to 4.4
 
 Minor release, no API, config, migration or event change.

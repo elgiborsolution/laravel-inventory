@@ -74,7 +74,8 @@ final class TransferReversalService
             if ($existing !== null) {
                 return $this->retry($existing, $hash);
             }
-            $document = Document::create([
+            $documentNo = app(DocumentNumbering::class)->next('warehouse_transfer', $data->organizationId, $data->trxDate);
+            $document = Document::create(($documentNo === null ? [] : ['document_no' => $documentNo]) + [
                 'document_type' => 'warehouse_transfer', 'organization_id' => $data->organizationId,
                 'source_type' => $data->sourceType, 'source_id' => $data->sourceId,
                 'external_id' => $data->externalId, 'idempotency_hash' => $hash,
@@ -282,7 +283,8 @@ final class TransferReversalService
                 'inventory_reversal',
                 (string) $original->id,
             ));
-            $document = Document::create([
+            $documentNo = app(DocumentNumbering::class)->next('reversal', (int) $original->organization_id, now()->toDateString());
+            $document = Document::create(($documentNo === null ? [] : ['document_no' => $documentNo]) + [
                 'document_type' => 'reversal', 'organization_id' => $original->organization_id,
                 'source_type' => 'inventory_reversal', 'source_id' => (string) $original->id,
                 'external_id' => $key, 'idempotency_hash' => $hash, 'trx_date' => now()->toDateString(),

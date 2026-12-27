@@ -169,6 +169,34 @@ Compliance tracking, ordinary Core work-order parts issues, and usage reporting.
 See [Automotive documentation](packages/automotive/README.md) for external
 references and the fail-closed accounting decision.
 
+## Document numbering
+
+Documents can carry a number in `inv_documents.document_no` (unique per organization). Pass your own with
+`new DocumentData(..., documentNo: 'GR-0001')`; it is stored unchanged. To let the package number documents posted
+without one, enable it in `config/inventory.php`:
+
+```php
+'numbering' => [
+    'enabled' => true,
+    'default' => '{TYPE}/{YEAR}/{MONTH}/{SEQ:4}',
+    'purchase_receipt' => 'GR/{YEAR}/{MONTH}/{SEQ:4}',
+    'warehouse_transfer' => 'TRF/{YEAR}/{MONTH}/{SEQ:4}',
+    'reversal' => 'REV/{YEAR}/{MONTH}/{SEQ:4}',
+    // ...one entry per document type
+],
+```
+
+Numbers come from laravel-support's `Sequence` inside the posting transaction: a failed or rolled-back posting
+releases its number, so each series is gapless. Each organization has its own series, the date tokens use the
+document's `trxDate` (reversals use the reversal date), and `{MONTH}` in the format restarts the count every month.
+Run `php artisan migrate` first (it creates `elgibor_sequences`). Numbering is off by default because postings of
+the same type and organization then wait for each other on the counter row until commit.
+
+`post()`, `transfer()` and `reverse()` are numbered, including documents the bundled modules post through
+`Inventory::post()`. Module records whose number you supply (library loans and holds, manufacturing orders, asset
+checkouts, ...) are not: that number is also their retry key. To number those, call `Sequence::next()` yourself in
+a transaction around the module call.
+
 ## Permissions
 
 The package registers no HTTP routes; permission guards are therefore N/A. Host
@@ -416,7 +444,7 @@ legacy production data is outside the baseline package.
 
 ## Upgrading
 
-4.4 is a minor release without API changes: PHP ^8.3 (8.2 hosts keep resolving 4.3.x), the new
+4.5 adds opt-in document numbering (run `php artisan migrate`). 4.4 is a minor release without API changes: PHP ^8.3 (8.2 hosts keep resolving 4.3.x), the new
 `elgibor-solution/laravel-support` dependency and an `inventory:install` command. 4.0 moved quantity and money math to
 bcmath decimal strings; 3.x changed UOM conversion, reservation-aware issues and post-commit accounting.
 Step-by-step notes for every release: [UPGRADE.md](UPGRADE.md).

@@ -9,6 +9,6 @@ abstract class AssetTestCase extends TestCase
 {
     protected function getPackageProviders($app): array
     {
-        return [InventoryServiceProvider::class, AssetServiceProvider::class];
+        return [\ElgiborSolution\Support\SupportServiceProvider::class, InventoryServiceProvider::class, AssetServiceProvider::class];
     }
 }

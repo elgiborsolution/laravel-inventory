@@ -55,10 +55,12 @@ final class PostingEngine
 
     public function post(DocumentData $data): Document
     {
+        DocumentNumbering::assertValid($data->documentNo);
         $hash = $this->payloadHash($data);
         $itemIds = array_map(fn(LineData $line): int => $line->itemId, $data->lines);
         $lockIds = $this->kits->lockIds($itemIds);
 
+        // Retries on deadlock (the closure is idempotent: a committed attempt is found by its key).
         return DB::transaction(function () use ($data, $hash, $itemIds, $lockIds): Document {
             // Kit components lock with the line items in one id order; the locking read must come first.
             $this->kits->lockItems($itemIds, $lockIds);
@@ -97,7 +99,8 @@ final class PostingEngine
                 static fn(ReservationConsumptionData $consumption): array => $consumption->jsonSerialize(),
                 $data->reservationConsumptions,
             );
-            $document = Document::create([
+            $documentNo = $data->documentNo ?? app(DocumentNumbering::class)->next($data->type, $data->organizationId, $data->trxDate);
+            $document = Document::create(($documentNo === null ? [] : ['document_no' => $documentNo]) + [
                 'document_type' => $data->type,
                 'organization_id' => $data->organizationId,
                 'external_id' => $data->externalId,
@@ -1270,6 +1273,9 @@ final class PostingEngine
     private function payloadHash(DocumentData $data): string
     {
         $payload = get_object_vars($data);
+        if ($payload['documentNo'] === null) {
+            unset($payload['documentNo']); // keeps 4.4 hashes of unnumbered payloads (idempotent retries across upgrades)
+        }
         $payload['lines'] = array_map(static fn(LineData $line): array => $line->jsonSerialize(), $data->lines);
         $payload['reservationConsumptions'] = array_map(
             static fn(ReservationConsumptionData $consumption): array => $consumption->jsonSerialize(),

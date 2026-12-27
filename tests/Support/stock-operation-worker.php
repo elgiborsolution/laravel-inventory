@@ -61,6 +61,9 @@ if (getenv('INVENTORY_WORKER_DB_JOURNALS')) {
 if (getenv('INVENTORY_WORKER_RESERVATION_POLICY')) {
     config(['inventory.policies.negative_stock.applies_to' => ['goods_issue', 'reservation']]);
 }
+if (getenv('INVENTORY_WORKER_NUMBERING')) {
+    config(['inventory.numbering.enabled' => true]);
+}
 if ($mode = getenv('INVENTORY_WORKER_NEGATIVE_STOCK')) {
     config(['inventory.policies.negative_stock.mode' => $mode]);
 }
@@ -77,6 +80,8 @@ try {
         'issue' => $manager->post(new DocumentData('goods_issue', 1, '2026-09-30', [new LineData(1, 1, 1, (float) $second)], externalId: $first)),
         'consume' => $manager->consume((int) $first, 3, (string) $second),
         'resume' => $manager->resumeApproved((int) $first),
+        // "item:ok" posts an unnumbered receipt of that item; "item:bad" fails after drawing its number (unknown UOM).
+        'numbered' => $manager->post(new DocumentData('purchase_receipt', 1, '2026-09-30', [new LineData((int) $first, $second === 'bad' ? 99 : 1, 1, 1, unitCost: 10)])),
         'submit' => $manager->post(new DocumentData('purchase_receipt', 1, '2026-09-30', [new LineData(1, 1, 1, 2, unitCost: 10)], externalId: $first)),
         'approved-callback' => (function () use ($first): object {
             // The real approval package's status callback (EloquentStateDriver) as delivered by its WorkflowEngine.

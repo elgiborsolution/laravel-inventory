@@ -27,5 +27,6 @@ final class DocumentData
         public array $approvalData = [],
         public array $approvalMetadata = [],
         public array $reservationConsumptions = [],
+        public ?string $documentNo = null,
     ) {}
 }

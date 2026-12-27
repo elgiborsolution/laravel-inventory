@@ -9,6 +9,6 @@ abstract class ManufacturingTestCase extends TestCase
 {
     protected function getPackageProviders($app): array
     {
-        return [InventoryServiceProvider::class, ManufacturingServiceProvider::class];
+        return [\ElgiborSolution\Support\SupportServiceProvider::class, InventoryServiceProvider::class, ManufacturingServiceProvider::class];
     }
 }

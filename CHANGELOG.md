@@ -3,6 +3,28 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.5.0] - 2026-12-27
+
+Minor release, opt-in feature. Upgrade notes: [UPGRADE.md](UPGRADE.md#from-44-to-45).
+
+### Added
+- Document numbers: new nullable column `inv_documents.document_no` (unique per `organization_id`) and the optional
+  last parameter `DocumentData::$documentNo`. A caller-provided number is stored as given (non-blank, at most 128
+  characters) and draws no counter.
+- Auto-numbering with laravel-support's `Sequence`, off by default (`inventory.numbering.enabled`). When enabled, a
+  document posted without a number gets one from `inventory.numbering.<type>` (defaults such as
+  `GR/{YEAR}/{MONTH}/{SEQ:4}`, `TRF/...` for transfers, `REV/...` for reversals; other types fall back to
+  `numbering.default`, `{TYPE}/{YEAR}/{MONTH}/{SEQ:4}`). The number is drawn inside the posting transaction, so a
+  rolled-back posting releases it and the series stays gapless; each organization has its own series (tenant =
+  `organization_id`) and the date comes from the document's `trxDate` (reversals: the reversal date).
+- Scope: documents created by `post()`, `transfer()` and `reverse()`, including documents the bundled modules post
+  through `Inventory::post()`. Module records whose caller-supplied number is also their retry key (library holds,
+  loans and fines, manufacturing orders, asset checkouts and similar) are not auto-numbered.
+
+### Changed
+- Requires `elgibor-solution/laravel-support` ^1.2 (its migration creates `elgibor_sequences`).
+- The idempotency hash leaves out a null `documentNo`, so retries of documents posted by 4.4 still match.
+
 ## [4.4.0] - 2026-12-26
 
 Minor release, no API change. Upgrade notes: [UPGRADE.md](UPGRADE.md#from-43-to-44).
