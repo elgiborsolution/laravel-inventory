@@ -192,6 +192,14 @@ document's `trxDate` (reversals use the reversal date), and `{MONTH}` in the for
 Run `php artisan migrate` first (it creates `elgibor_sequences`). Numbering is off by default because postings of
 the same type and organization then wait for each other on the counter row until commit.
 
+An auto number that a caller already used for its own document is skipped, without a gap. To continue numbers
+issued before (import), seed the counter once per organization and period, outside a transaction:
+`Sequence::seed('GR/{YEAR}/{MONTH}/{SEQ:4}', 42, (string) $organizationId, Carbon::parse('2026-12-01'))`.
+
+The generated number is not part of the request: retry a call with the same `DocumentData` (and `externalId`).
+Retrying with the generated number passed as `documentNo` is a different payload and is rejected as an
+idempotency mismatch.
+
 `post()`, `transfer()` and `reverse()` are numbered, including documents the bundled modules post through
 `Inventory::post()`. Module records whose number you supply (library loans and holds, manufacturing orders, asset
 checkouts, ...) are not: that number is also their retry key. To number those, call `Sequence::next()` yourself in

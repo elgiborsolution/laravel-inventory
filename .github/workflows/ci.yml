@@ -83,6 +83,9 @@ jobs:
             port: '3306'
           - driver: pgsql
             port: '5432'
+          # MariaDB runs through Laravel's mysql driver (the tests only special-case pgsql).
+          - driver: mariadb
+            port: '3307'
     services:
       mysql:
         image: mysql:8.4
@@ -93,6 +96,15 @@ jobs:
         options: >-
           --health-cmd="mysqladmin ping -proot" --health-interval=5s --health-timeout=5s --health-retries=20
           --tmpfs /var/lib/mysql
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: inventory_test_ci
+        ports: ['3307:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s
+          --health-retries=20 --tmpfs /var/lib/mysql
       postgres:
         image: postgres:16
         env:

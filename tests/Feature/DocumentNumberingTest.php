@@ -7,6 +7,7 @@ use ESolution\Inventory\DTO\TransferData;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Services\InventoryManager;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 beforeEach(function (): void {
     $this->installInventorySchema();
@@ -59,6 +60,44 @@ test('a caller-provided number is stored as given and takes no counter', functio
     expect($document->document_no)->toBe('SUPPLIER-77')
         ->and(DB::table('elgibor_sequences')->count())->toBe(0)
         ->and(numberedReceipt()->document_no)->toBe('GR/2026/12/0001');
+});
+
+test('an auto number a caller already took is skipped and the series stays gapless', function (): void {
+    numberedReceipt(documentNo: 'GR/2026/12/0002');
+
+    expect(numberedReceipt()->document_no)->toBe('GR/2026/12/0001')
+        ->and(numberedReceipt()->document_no)->toBe('GR/2026/12/0003')
+        ->and(numberedReceipt()->document_no)->toBe('GR/2026/12/0004')
+        ->and(DB::table('elgibor_sequences')->where('tenant', '1')->value('last_value'))->toEqual(4);
+});
+
+test('a run of taken numbers longer than the skip limit fails clearly and leaves no document', function (): void {
+    config(['inventory.numbering.purchase_receipt' => 'GR-{SEQ}']);
+    foreach (range(1, 51) as $n) {
+        numberedReceipt(documentNo: sprintf('GR-%04d', $n));
+    }
+
+    expect(fn() => numberedReceipt())->toThrow(DomainException::class, 'Sequence::seed()')
+        ->and(Document::query()->count())->toBe(51);
+});
+
+test('document numbers are case-sensitive on every database', function (): void {
+    expect(numberedReceipt(documentNo: 'gr-77')->document_no)->toBe('gr-77')
+        ->and(numberedReceipt(documentNo: 'GR-77')->document_no)->toBe('GR-77')
+        ->and(fn() => numberedReceipt(documentNo: 'GR-77'))->toThrow(Illuminate\Database\UniqueConstraintViolationException::class);
+});
+
+test('the document number migration is re-runnable after a partial run', function (): void {
+    $migration = '2026_12_27_000016_add_document_no_to_inv_documents';
+    Schema::table('inv_documents', fn($table) => $table->dropUnique('inv_document_number_unique'));
+    DB::table('migrations')->where('migration', $migration)->delete();
+    $this->artisan('migrate', ['--database' => 'testing'])->assertSuccessful();
+    DB::table('migrations')->where('migration', $migration)->delete();
+    $this->artisan('migrate', ['--database' => 'testing'])->assertSuccessful();
+
+    expect(Schema::hasIndex('inv_documents', 'inv_document_number_unique', 'unique'))->toBeTrue()
+        ->and(fn() => numberedReceipt(documentNo: 'X') && numberedReceipt(documentNo: 'X'))
+        ->toThrow(Illuminate\Database\UniqueConstraintViolationException::class);
 });
 
 test('numbering is off by default: documents keep a null number and no counter is written', function (): void {

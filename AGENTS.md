@@ -137,7 +137,10 @@ Null bridges post without external calls. Run the real migrations (SQLite works)
   when `numbering.enabled`, the number comes from `Sequence::next($format, (string) organization_id, trxDate)` inside
   the posting transaction, after the locking reads and before `Document::create`, so a rollback releases it. Never
   draw it outside the transaction, use `nextWithGaps`, or omit the tenant (queued jobs would share the `''`
-  counter). A null `documentNo` is excluded from the idempotency hash (4.4 hashes stay valid). Module records with
+  counter). Inserts go through `DocumentNumbering::create()`: an auto number a caller already took
+  (`inv_document_number_unique`) rolls back a savepoint and draws the next one, at most 50 times. `document_no` is
+  case-sensitive (binary collation on MySQL/MariaDB). Lock rows by explicit ids, not `whereIn(subquery)` +
+  `lockForUpdate()` (MariaDB then locks the whole table). A null `documentNo` is excluded from the idempotency hash (4.4 hashes stay valid). Module records with
   caller-supplied numbers (library, manufacturing, asset, ...) are not auto-numbered: their number is the retry key.
 - Depends on `elgibor-solution/laravel-support` ^1.2 (`InstallsPackage` for `inventory:install`, `Sequence` for
   numbering); no routes,

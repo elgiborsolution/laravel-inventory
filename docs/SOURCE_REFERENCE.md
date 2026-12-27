@@ -38,6 +38,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `overrideErrors(): array`
 - [ESolution\Inventory\Services\DocumentNumbering](../src/Services/DocumentNumbering.php)
   - `next(string $type, int $organizationId, string $trxDate): ?string`
+  - `create(string $type, int $organizationId, string $trxDate, ?string $documentNo, Closure $create): ESolution\Inventory\Models\Document`
   - `assertValid(?string $documentNo): void`
 - [ESolution\Inventory\Services\InMemoryDocumentTypeRegistry](../src/Services/InMemoryDocumentTypeRegistry.php)
   - `register(string $type, ESolution\Inventory\Support\DocumentTypeDefinition $definition): void`

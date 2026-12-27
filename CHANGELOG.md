@@ -16,7 +16,10 @@ Minor release, opt-in feature. Upgrade notes: [UPGRADE.md](UPGRADE.md#from-44-to
   `GR/{YEAR}/{MONTH}/{SEQ:4}`, `TRF/...` for transfers, `REV/...` for reversals; other types fall back to
   `numbering.default`, `{TYPE}/{YEAR}/{MONTH}/{SEQ:4}`). The number is drawn inside the posting transaction, so a
   rolled-back posting releases it and the series stays gapless; each organization has its own series (tenant =
-  `organization_id`) and the date comes from the document's `trxDate` (reversals: the reversal date).
+  `organization_id`) and the date comes from the document's `trxDate` (reversals: the reversal date). An auto
+  number that a caller already used is skipped (up to 50 in a row) without leaving a gap.
+- `document_no` is case-sensitive on every database (binary collation on MySQL/MariaDB). On PostgreSQL the
+  migration builds its unique index concurrently, without blocking writes.
 - Scope: documents created by `post()`, `transfer()` and `reverse()`, including documents the bundled modules post
   through `Inventory::post()`. Module records whose caller-supplied number is also their retry key (library holds,
   loans and fines, manufacturing orders, asset checkouts and similar) are not auto-numbered.
@@ -24,6 +27,8 @@ Minor release, opt-in feature. Upgrade notes: [UPGRADE.md](UPGRADE.md#from-44-to
 ### Changed
 - Requires `elgibor-solution/laravel-support` ^1.2 (its migration creates `elgibor_sequences`).
 - The idempotency hash leaves out a null `documentNo`, so retries of documents posted by 4.4 still match.
+- Posting locks its items by explicit id instead of a subquery, so MariaDB locks only those rows; CI also runs the
+  full suite and the concurrency tests on MariaDB 11.4.
 
 ## [4.4.0] - 2026-12-26
 
