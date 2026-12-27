@@ -219,6 +219,7 @@ it('hashes the canonical decimal payload and omits absent pricing fields', funct
     $data = new DocumentData('purchase_receipt', 1, '2026-10-01', [new LineData(1, 1, 1, 10, unitCost: 4)], externalId: 'LEGACY');
     $document = app(InventoryManager::class)->post($data);
     $payload = get_object_vars($data);
+    unset($payload['documentNo']); // a null documentNo is left out so 4.4 hashes stay valid
     // Since 4.0 numeric fields hash as 6-decimal strings; zero discount with no price is left out.
     $line = ['itemId' => 1, 'uomId' => 1, 'warehouseId' => 1, 'qty' => '10.000000', 'storageLocationId' => null, 'qtyBonus' => '0.000000',
         'unitCost' => '4.000000', 'batchId' => null, 'serialId' => null, 'meta' => []];

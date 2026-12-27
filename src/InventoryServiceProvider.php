@@ -150,7 +150,7 @@ final class InventoryServiceProvider extends ServiceProvider
         }
         $defaults = require __DIR__ . '/../config/inventory.php';
         $config = (array) $this->app['config']->get('inventory', []);
-        foreach (['accounting.service_code_map.warehouse_transfer', 'accounting.warehouse_inventory_accounts'] as $key) {
+        foreach (['accounting.service_code_map.warehouse_transfer', 'accounting.warehouse_inventory_accounts', 'numbering.default'] as $key) {
             if (! Arr::has($config, $key)) {
                 $this->app['config']->set('inventory.' . $key, Arr::get($defaults, $key));
             }

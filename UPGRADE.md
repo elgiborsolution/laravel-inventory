@@ -1,5 +1,29 @@
 # Upgrade guide
 
+## From 4.4 to 4.5
+
+Minor release. Existing calls behave as before: numbering is off by default and `DocumentData::$documentNo` is
+optional.
+
+- Requires `elgibor-solution/laravel-support` ^1.2 (installed automatically).
+- Run `php artisan migrate`: adds `inv_documents.document_no` (nullable, unique per organization, case-sensitive)
+  and the `elgibor_sequences` counter table from laravel-support. On PostgreSQL the unique index is built
+  concurrently (writes continue) and the migration can be re-run after an interruption. On MySQL/MariaDB the column
+  and index are added online but take a brief metadata lock at start and end, which waits for open transactions on
+  `inv_documents`: run it outside peak hours.
+- To number documents automatically, set `inventory.numbering.enabled` to `true` (copy the new `numbering` block
+  into your published `config/inventory.php`). A published block without per-type formats uses `numbering.default`
+  for every type, which gives long prefixes such as `PURCHASE_RECEIPT/2026/12/0001`; copy the per-type entries to
+  get `GR/...`. Formats are per document type (`numbering.<type>`, fallback `numbering.default`); tokens are those of laravel-support's `Sequence` (`{YEAR}`, `{YY}`, `{MONTH}`, `{DAY}`,
+  `{SEQ:n}`, plus `{TYPE}`). Counters are per organization and keyed by the expanded format, so `{MONTH}` resets
+  the series every month.
+- While enabled, postings of the same type, organization and period wait for each other on the counter row until
+  commit. Leave it off if you number documents yourself.
+- Passing `documentNo` stores that number unchanged (with or without numbering enabled); it must be unique per
+  organization. An auto number already taken this way is skipped.
+- Already numbering documents in the same format? Continue the series with `Sequence::seed($format, $lastValue,
+  (string) $organizationId, $date)` (once per organization and period, outside a transaction) before enabling.
+
 ## From 4.3 to 4.4
 
 Minor release, no API, config, migration or event change.

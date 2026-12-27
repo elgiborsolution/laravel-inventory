@@ -55,10 +55,12 @@ final class PostingEngine
 
     public function post(DocumentData $data): Document
     {
+        DocumentNumbering::assertValid($data->documentNo);
         $hash = $this->payloadHash($data);
         $itemIds = array_map(fn(LineData $line): int => $line->itemId, $data->lines);
         $lockIds = $this->kits->lockIds($itemIds);
 
+        // Retries on deadlock (the closure is idempotent: a committed attempt is found by its key).
         return DB::transaction(function () use ($data, $hash, $itemIds, $lockIds): Document {
             // Kit components lock with the line items in one id order; the locking read must come first.
             $this->kits->lockItems($itemIds, $lockIds);
@@ -97,7 +99,7 @@ final class PostingEngine
                 static fn(ReservationConsumptionData $consumption): array => $consumption->jsonSerialize(),
                 $data->reservationConsumptions,
             );
-            $document = Document::create([
+            $document = app(DocumentNumbering::class)->create($data->type, $data->organizationId, $data->trxDate, $data->documentNo, fn(?string $documentNo): Document => Document::create(($documentNo === null ? [] : ['document_no' => $documentNo]) + [
                 'document_type' => $data->type,
                 'organization_id' => $data->organizationId,
                 'external_id' => $data->externalId,
@@ -109,7 +111,7 @@ final class PostingEngine
                 'trx_date' => $data->trxDate,
                 'status' => DocumentStatus::DRAFT,
                 'meta' => $meta,
-            ]);
+            ]));
 
             if (in_array($data->type, ['stock_count', 'stock_opname'], true)) {
                 $keys = [];
@@ -222,7 +224,8 @@ final class PostingEngine
         $stockLines = [];
         $isCount = in_array($document->document_type, ['stock_count', 'stock_opname'], true);
         // Serialize stock mutations with transfers/reversals, including empty scopes.
-        Item::query()->whereIn('id', $document->lines()->select('item_id'))
+        // Explicit ids: a subquery here makes MariaDB lock every inv_items row.
+        Item::query()->whereIn('id', $document->lines()->pluck('item_id')->all())
             ->orderBy('id')->lockForUpdate()->get();
         $this->locks->lockWarehouses(DocumentLine::query()->where('document_id', $document->getKey())->pluck('warehouse_id')->all());
         $documentLines = DocumentLine::query()->where('document_id', $document->getKey())->get();
@@ -1270,6 +1273,9 @@ final class PostingEngine
     private function payloadHash(DocumentData $data): string
     {
         $payload = get_object_vars($data);
+        if ($payload['documentNo'] === null) {
+            unset($payload['documentNo']); // keeps 4.4 hashes of unnumbered payloads (idempotent retries across upgrades)
+        }
         $payload['lines'] = array_map(static fn(LineData $line): array => $line->jsonSerialize(), $data->lines);
         $payload['reservationConsumptions'] = array_map(
             static fn(ReservationConsumptionData $consumption): array => $consumption->jsonSerialize(),

@@ -9,6 +9,6 @@ abstract class FoodTestCase extends TestCase
 {
     protected function getPackageProviders($app): array
     {
-        return [InventoryServiceProvider::class, FoodServiceProvider::class];
+        return [\ElgiborSolution\Support\SupportServiceProvider::class, InventoryServiceProvider::class, FoodServiceProvider::class];
     }
 }

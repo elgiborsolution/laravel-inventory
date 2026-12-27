@@ -47,4 +47,23 @@ return [
         'rejection_status_map' => [],
     ],
     'events' => ['after_commit' => true],
+    // Document numbers (inv_documents.document_no) from laravel-support's Sequence, gapless per organization: drawn
+    // inside the posting transaction, so a rollback releases the number. Only for documents posted without
+    // DocumentData::$documentNo (a caller's number is stored as given). Off by default: enabling it makes postings of
+    // one type and organization wait for each other's commit on the counter row. Formats per document type
+    // (`<type> => format`), else `default`; tokens {YEAR} {YY} {MONTH} {DAY} (trx_date), {SEQ}/{SEQ:n}, {TYPE}
+    // (upper-case type code, max 32 chars). Needs the elgibor_sequences table (php artisan migrate).
+    'numbering' => [
+        'enabled' => false,
+        'default' => '{TYPE}/{YEAR}/{MONTH}/{SEQ:4}',
+        'purchase_receipt' => 'GR/{YEAR}/{MONTH}/{SEQ:4}',
+        'goods_issue' => 'GI/{YEAR}/{MONTH}/{SEQ:4}',
+        'sales_delivery' => 'DO/{YEAR}/{MONTH}/{SEQ:4}',
+        'positive_adjustment' => 'ADJ-IN/{YEAR}/{MONTH}/{SEQ:4}',
+        'negative_adjustment' => 'ADJ-OUT/{YEAR}/{MONTH}/{SEQ:4}',
+        'stock_count' => 'SC/{YEAR}/{MONTH}/{SEQ:4}',
+        'stock_opname' => 'SO/{YEAR}/{MONTH}/{SEQ:4}',
+        'warehouse_transfer' => 'TRF/{YEAR}/{MONTH}/{SEQ:4}',
+        'reversal' => 'REV/{YEAR}/{MONTH}/{SEQ:4}',
+    ],
 ];

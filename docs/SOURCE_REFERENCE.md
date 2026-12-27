@@ -24,6 +24,7 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
 - [2026_12_25_000013_add_costing_method_to_inv_stock_ledgers.php](../database/migrations/2026_12_25_000013_add_costing_method_to_inv_stock_ledgers.php): inv_stock_ledgers
 - [2026_12_26_000014_index_inv_stock_ledgers_cost_layer.php](../database/migrations/2026_12_26_000014_index_inv_stock_ledgers_cost_layer.php): inv_stock_ledgers
 - [2026_12_27_000015_mark_count_lost_inv_serials.php](../database/migrations/2026_12_27_000015_mark_count_lost_inv_serials.php): 
+- [2026_12_27_000016_add_document_no_to_inv_documents.php](../database/migrations/2026_12_27_000016_add_document_no_to_inv_documents.php): inv_documents
 
 ### Services and contracts
 
@@ -35,6 +36,10 @@ Schema details (columns, indexes, FKs) remain authoritative in linked migrations
   - `resolve(ESolution\Inventory\Models\Item $item, ?int $locationId [optional]): string`
   - `assertLocationOverridesAllowed(): void`
   - `overrideErrors(): array`
+- [ESolution\Inventory\Services\DocumentNumbering](../src/Services/DocumentNumbering.php)
+  - `next(string $type, int $organizationId, string $trxDate): ?string`
+  - `create(string $type, int $organizationId, string $trxDate, ?string $documentNo, Closure $create): ESolution\Inventory\Models\Document`
+  - `assertValid(?string $documentNo): void`
 - [ESolution\Inventory\Services\InMemoryDocumentTypeRegistry](../src/Services/InMemoryDocumentTypeRegistry.php)
   - `register(string $type, ESolution\Inventory\Support\DocumentTypeDefinition $definition): void`
   - `get(string $type): ESolution\Inventory\Support\DocumentTypeDefinition`

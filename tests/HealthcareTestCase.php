@@ -9,6 +9,6 @@ abstract class HealthcareTestCase extends TestCase
 {
     protected function getPackageProviders($app): array
     {
-        return [InventoryServiceProvider::class, HealthcareServiceProvider::class];
+        return [\ElgiborSolution\Support\SupportServiceProvider::class, InventoryServiceProvider::class, HealthcareServiceProvider::class];
     }
 }

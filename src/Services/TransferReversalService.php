@@ -74,14 +74,14 @@ final class TransferReversalService
             if ($existing !== null) {
                 return $this->retry($existing, $hash);
             }
-            $document = Document::create([
+            $document = app(DocumentNumbering::class)->create('warehouse_transfer', $data->organizationId, $data->trxDate, null, fn(?string $documentNo): Document => Document::create(($documentNo === null ? [] : ['document_no' => $documentNo]) + [
                 'document_type' => 'warehouse_transfer', 'organization_id' => $data->organizationId,
                 'source_type' => $data->sourceType, 'source_id' => $data->sourceId,
                 'external_id' => $data->externalId, 'idempotency_hash' => $hash,
                 'trx_date' => $data->trxDate, 'status' => DocumentStatus::DRAFT,
                 // The request is kept so an approval-paused transfer can execute exactly as requested.
                 'meta' => ['_transfer' => ['target_warehouse_id' => $data->targetWarehouseId, 'lines' => $lines]],
-            ]);
+            ]));
             if ($this->pausedForApproval($document, $lines)) {
                 return $document->refresh()->load('lines');
             }
@@ -273,22 +273,23 @@ final class TransferReversalService
                 ], true) || ! empty($original->meta['_reservation_consumptions'])) {
                 throw new \DomainException('Document cannot be reversed by the standard stock reversal service.');
             }
+            $today = now()->toDateString();
             $this->assertPosting(new DocumentData(
                 'reversal',
                 (int) $original->organization_id,
-                now()->toDateString(),
+                $today,
                 [],
                 $key,
                 'inventory_reversal',
                 (string) $original->id,
             ));
-            $document = Document::create([
+            $document = app(DocumentNumbering::class)->create('reversal', (int) $original->organization_id, $today, null, fn(?string $documentNo): Document => Document::create(($documentNo === null ? [] : ['document_no' => $documentNo]) + [
                 'document_type' => 'reversal', 'organization_id' => $original->organization_id,
                 'source_type' => 'inventory_reversal', 'source_id' => (string) $original->id,
-                'external_id' => $key, 'idempotency_hash' => $hash, 'trx_date' => now()->toDateString(),
+                'external_id' => $key, 'idempotency_hash' => $hash, 'trx_date' => $today,
                 'status' => DocumentStatus::DRAFT, 'reversal_of_id' => $original->id,
                 'reversal_reason' => $request->reason,
-            ]);
+            ]));
             $detail = $original->lines()->orderBy('line_no')->get()->map(fn(DocumentLine $line): array => $line->toArray())->all();
             if ($this->pausedForApproval($document, $detail)) {
                 return $document->refresh()->load('lines');
