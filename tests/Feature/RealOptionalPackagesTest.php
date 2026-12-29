@@ -274,3 +274,56 @@ test('real accounting validation and posting reject non-dynamic transfer keys wi
     expect(Document::query()->where('document_type', 'warehouse_transfer')->exists())->toBeFalse()
         ->and(DB::table('acc_journal_entries')->count())->toBe(1);
 });
+
+/* laravel-accounting 5.x only (account roles, column tenancy); skipped against 4.x. */
+function requireAccounting5(): void
+{
+    if (! class_exists('ESolution\\LaravelAccounting\\Services\\AccountRoleService')) {
+        test()->markTestSkipped('Needs laravel-accounting 5.x.');
+    }
+}
+
+test('real accounting 5.x resolves a mapping line without an account through its account role', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    config()->set('inventory.accounting.service_code_map', ['purchase_receipt' => 'PURCHASE_CREDIT']);
+    $inventory = (string) DB::table('acc_accounts')->where('code', '1300')->value('id');
+    DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_inventory_d')->update(['account_id' => null, 'role_key' => 'persediaan']);
+
+    $this->artisan('inventory:accounting:validate')
+        ->expectsOutputToContain('purchase_credit_inventory_d (persediaan)')
+        ->assertSuccessful();
+    expect(app(ESolution\Inventory\Support\AccountingCatalog::class)->mappingKey('purchase_credit_inventory_d')['account_id'])->toBeNull();
+
+    ESolution\LaravelAccounting\Models\AccountRole::query()->create(['role_key' => 'persediaan', 'account_id' => $inventory]);
+
+    $this->artisan('inventory:accounting:validate')
+        ->doesntExpectOutputToContain('purchase_credit_inventory_d (persediaan)')
+        ->assertSuccessful();
+    expect(app(ESolution\Inventory\Support\AccountingCatalog::class)->mappingKey('purchase_credit_inventory_d')['account_id'])->toBe($inventory);
+    $journal = journalFor(realReceipt('REAL-ACC-ROLE')->refresh());
+    expect(DB::table('acc_journal_entry_details')->where('journal_entry_id', $journal->id)->where('debit', '>', 0)->value('account_id'))->toBe($inventory);
+});
+
+test('real accounting 5.x column tenancy: the bridge only sees the current tenant\'s journals and mappings', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    config()->set('accounting.tenancy.mode', 'column');
+    foreach (['account_categories', 'accounts', 'services', 'service_accounts'] as $table) {
+        DB::table('acc_' . $table)->update(['tenant_id' => 't1']);
+    }
+    $tenants = app(ElgiborSolution\Support\Tenancy\TenantResolver::class);
+    $gateway = app(ESolution\Inventory\Bridges\LaravelAccountingJournalGateway::class);
+    $catalog = app(ESolution\Inventory\Support\AccountingCatalog::class);
+
+    $document = $tenants->runAs('t1', fn() => realReceipt('REAL-ACC-T1')->refresh());
+    $journalId = (string) DB::table('acc_journal_entries')->where('tenant_id', 't1')->value('id');
+
+    expect($document->accounting_journal_id)->toBe($journalId)
+        ->and($tenants->runAs('t1', fn() => $gateway->findOriginalJournalId($document->getMorphClass(), $document->id)))->toBe($journalId)
+        ->and($tenants->runAs('t2', fn() => $gateway->findOriginalJournalId($document->getMorphClass(), $document->id)))->toBeNull()
+        ->and($tenants->runAs('t2', fn() => $catalog->mappingKey('purchase_credit_ap_k')))->toBeNull()
+        ->and($tenants->runAs('t2', fn() => $catalog->missingServiceCodes(['PURCHASE_CREDIT'])))->toBe(['PURCHASE_CREDIT'])
+        ->and($tenants->runAs('t2', fn() => $catalog->hasAccountMappings('PURCHASE_CREDIT')))->toBeFalse()
+        ->and($tenants->runAs('t1', fn() => $catalog->hasAccountMappings('PURCHASE_CREDIT')))->toBeTrue();
+});

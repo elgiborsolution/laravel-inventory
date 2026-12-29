@@ -136,11 +136,14 @@ jobs:
       - run: vendor/bin/pest
 
   optional-packages:
-    name: Optional packages (real accounting + approval, ${{ matrix.driver }})
+    name: Optional packages (real accounting ${{ matrix.accounting }} + approval, ${{ matrix.driver }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        driver: [sqlite, mysql, pgsql]
+        # Re-pin after laravel-accounting 5.0.0 is tagged, replace '5.x' below with '^5.0' and drop the VCS repository step.
+        accounting: ['^4.0', '5.x']
         include:
           - driver: sqlite
             port: ''
@@ -182,9 +185,15 @@ jobs:
           coverage: none
           tools: composer:v2
       # The real optional packages are installed only in this job; other jobs keep testing them absent.
+      # laravel-accounting 5.0.0 is not tagged yet: the 5.x leg installs the release branch from GitHub.
+      - name: Use the unreleased laravel-accounting 5.x branch
+        if: matrix.accounting == '5.x'
+        run: composer config repositories.accounting vcs https://github.com/elgiborsolution/laravel-accounting
       - name: Install the real optional packages
+        env:
+          ACCOUNTING: ${{ matrix.accounting == '5.x' && 'dev-next/5.0 as 5.0.0' || matrix.accounting }}
         run: |
-          composer require --dev --no-update "elgibor-solution/laravel-accounting:^4.0" "e-solution/laravel-approval-flow:^2.0"
+          composer require --dev --no-update "elgibor-solution/laravel-accounting:$ACCOUNTING" "e-solution/laravel-approval-flow:^2.0"
           composer update --prefer-dist --no-interaction --no-progress
       - name: Real-package bridge fixtures and approval concurrency
         run: >-

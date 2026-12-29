@@ -71,12 +71,35 @@ that require an explicit payload field, configure
 `inventory.accounting.tenant_payload_key` and pass the value through
 `DocumentData::$tenantIdentity`.
 
+With laravel-accounting 5.x in column tenancy mode (`ACCOUNTING_TENANCY_MODE=column`), the bridge's read-only
+lookups (journal by source, reversal journal, service and mapping-key checks) are scoped to the current tenant from
+laravel-support's `TenantResolver`, like the accounting package's own queries.
+
 ## Compatibility audit
 
 Re-audit the adapter whenever `elgibor-solution/laravel-accounting` changes its
 major version. Verify `JournalService::journalByMapping()`, `reverse()`, returned
 journal IDs, service catalog columns, and the read-only
 `acc_journal_entries.source_type/source_id/is_reversal` lookup.
+
+Audited against 4.x and 5.0 (CI runs the real-package tests against both). Under 5.0:
+
+- Every service code and mapping key the bridge uses (`PURCHASE_CREDIT`, `SALES_*`, `SALES_RETURN`,
+  `PURCHASE_RETURN`, `STOCK_ADJUSTMENT_*`, `STOCK_TRANSFER`, `<service>_inventory_d` /
+  `_cogs_d` / `_inventory_k`) is still seeded under the same key. 5.0 seeds `STOCK_TRANSFER` with the dynamic
+  lines `stock_transfer_inventory_d` / `stock_transfer_inventory_k`, which is what
+  `document_mapping_keys.warehouse_transfer` needs.
+- A mapping line without its own `account_id` posts to its account role's default account (`persediaan`,
+  `beban_pokok_penjualan`, ...). The bridge resolves the role the same way, and `inventory:accounting:validate`
+  warns about lines of the configured services that resolve to no account (map the role with
+  `PUT account-roles/{role}` or `accounting:install`).
+- A reversed journal gets status `reversed`; the bridge finds originals and reversals by `is_reversal` /
+  `reversal_of_id`, so this does not change its behaviour. `reverse($id, $reason)` keeps the reversal date default.
+- Inventory journals use the document's morph class as `source_type`, never one of 5.0's reserved values
+  (`YEAR_END_CLOSING`, `MANUAL_JOURNAL`, `OPENING_BALANCE`), and send no `idempotency_key` (idempotency stays the
+  bridge's source lookup under the document row lock).
+- `accounting.journal.auto_post = false` makes 5.0 create drafts; keep it `true` for inventory journals, a draft
+  cannot be reversed by an inventory reversal.
 
 
 ## Adjustment, count, and supplier return mappings

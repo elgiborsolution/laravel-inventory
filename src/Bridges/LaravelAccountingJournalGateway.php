@@ -7,6 +7,7 @@ use ESolution\Inventory\Contracts\FindsReversalJournal;
 use ESolution\Inventory\Contracts\InspectsMappingKeys;
 use ESolution\Inventory\Support\AccountingCatalog;
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -39,8 +40,7 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway,
 
     public function findOriginalJournalId(string $sourceType, int|string $sourceId): ?string
     {
-        $id = DB::connection(config('inventory.accounting.connection'))
-            ->table(config('accounting.table_prefix', 'acc_') . 'journal_entries')
+        $id = $this->journals()
             ->where('source_type', $sourceType)
             ->where('source_id', (string) $sourceId)
             ->where('is_reversal', false)
@@ -51,8 +51,7 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway,
 
     public function findReversalJournalId(string $journalId): ?string
     {
-        $id = DB::connection(config('inventory.accounting.connection'))
-            ->table(config('accounting.table_prefix', 'acc_') . 'journal_entries')
+        $id = $this->journals()
             ->where('reversal_of_id', $journalId)
             ->where('is_reversal', true)
             ->value('id');
@@ -63,6 +62,12 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway,
     public function mappingKey(string $mappingKey): ?array
     {
         return (new AccountingCatalog())->mappingKey($mappingKey);
+    }
+
+    private function journals(): Builder
+    {
+        return AccountingCatalog::scope(DB::connection(config('inventory.accounting.connection'))
+            ->table(config('accounting.table_prefix', 'acc_') . 'journal_entries'));
     }
 
     private function journalService(): object

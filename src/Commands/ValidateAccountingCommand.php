@@ -54,6 +54,14 @@ final class ValidateAccountingCommand extends Command
             return self::FAILURE;
         }
 
+        // A warning, not a failure: a line only breaks posting when a document actually uses it.
+        foreach ($codes as $code) {
+            $unresolved = $catalog->unresolvedLines($code);
+            if ($unresolved !== []) {
+                $this->warn("{$code} lines without an account (map the account role, e.g. PUT account-roles/{role}): " . implode(', ', $unresolved));
+            }
+        }
+
         foreach (array_keys($documentTypes->all()) as $type) {
             if (! array_key_exists($type, $map)) {
                 $this->warn("Registered document type '{$type}' has no accounting mapping.");

@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- Accounting bridge supports laravel-accounting 5.x besides 4.x: lookups honour 5.x column tenancy, mapping lines
+  without an account resolve through their account role, and `inventory:accounting:validate` warns about lines of
+  the configured services that resolve to no account. CI runs the real-package tests against 4.x and 5.x.
+
 ## [4.5.0] - 2026-12-27
 
 Minor release, opt-in feature. Upgrade notes: [UPGRADE.md](UPGRADE.md#from-44-to-45).
