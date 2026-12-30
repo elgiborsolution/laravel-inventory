@@ -14,6 +14,7 @@ use ESolution\Inventory\Exceptions\AccountingMappingIncompleteException;
 use ESolution\Inventory\Models\Document;
 use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\StockLedger;
+use ESolution\Inventory\Support\AccountingCatalog;
 use ESolution\Inventory\Support\Decimal;
 
 final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccountingPosting
@@ -85,7 +86,7 @@ final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccou
     private function postReversal(Document $reversal, AccountingPostingData $data): ?string
     {
         $original = Document::query()->findOrFail($reversal->reversal_of_id);
-        $journalId = $this->gateway->findOriginalJournalId($original->getMorphClass(), (string) $original->getKey());
+        $journalId = $this->originalJournalId($original);
         if ($journalId === null) {
             return null;
         }
@@ -281,15 +282,27 @@ final class ExternalAccountingBridge implements AccountingBridge, ValidatesAccou
 
     public function reverse(Document $originalDocument, string $reason): void
     {
-        $journalId = $this->gateway->findOriginalJournalId(
-            $originalDocument->getMorphClass(),
-            (string) $originalDocument->getKey(),
-        );
+        $journalId = $this->originalJournalId($originalDocument);
         if ($journalId === null) {
             return;
         }
 
         $context = (array) ($originalDocument->meta['_accounting_context'] ?? []);
         $this->gateway->reverse($journalId, $reason, $context['tenant_identity'] ?? null);
+    }
+
+    /**
+     * The original's journal to reverse, null when it has none. 5.x column tenancy fails closed instead of returning
+     * null when the journal lives in another tenant's ledger, so a reversal is never marked synced without its journal.
+     */
+    private function originalJournalId(Document $original): ?string
+    {
+        AccountingCatalog::assertDocumentTenant($original);
+        $journalId = $this->gateway->findOriginalJournalId($original->getMorphClass(), (string) $original->getKey());
+        if ($journalId === null && $original->accounting_journal_id !== null && AccountingCatalog::columnTenant() !== null) {
+            throw new \DomainException("Journal {$original->accounting_journal_id} of inventory document {$original->getKey()} is not in the current accounting tenant's ledger; refusing to skip its reversal.");
+        }
+
+        return $journalId;
     }
 }

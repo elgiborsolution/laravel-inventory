@@ -14,7 +14,8 @@ All notable changes to this project are documented here. The format follows
   `inventory.accounting.role_context` (`INVENTORY_ACCOUNTING_SEND_BRANCH` / `INVENTORY_ACCOUNTING_SEND_PRODUCT`, off by
   default): they are inventory ids, so enable them only when accounting uses the same branch / product ids.
 - In 5.x column tenancy, documents record the accounting tenant they were created under;
-  `inventory:accounting:sync` posts each one as that tenant and the gateway refuses a cross-tenant post. Documents
+  `inventory:accounting:sync` posts each one as that tenant and the gateway refuses a cross-tenant post or reversal
+  (reversing another tenant's document throws before any stock change). Documents
   created before this release have no recorded tenant and are skipped by sync (with an `accounting_error`) until
   posted under the right tenant, see docs/ACCOUNTING_BRIDGE.md.
 

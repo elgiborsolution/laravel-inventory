@@ -106,14 +106,12 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway,
     /** 5.x column tenancy: never post a document into another tenant's ledger than the one it was created under. */
     private function assertDocumentTenant(array $payload): void
     {
-        $current = AccountingCatalog::columnTenant();
-        if ($current === null || ($payload['source_type'] ?? null) !== (new Document())->getMorphClass()) {
+        if (($payload['source_type'] ?? null) !== (new Document())->getMorphClass()) {
             return;
         }
         $document = Document::query()->find($payload['source_id'] ?? null);
-        $stored = $document === null ? null : AccountingCatalog::documentTenant($document);
-        if ($stored !== null && $stored !== $current) {
-            throw new RuntimeException("Inventory document {$document->getKey()} belongs to accounting tenant '{$stored}'; refusing to post it as tenant '{$current}'.");
+        if ($document !== null) {
+            AccountingCatalog::assertDocumentTenant($document);
         }
     }
 

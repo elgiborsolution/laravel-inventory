@@ -366,7 +366,7 @@ test('real accounting 5.x column tenancy: sync posts each document as its record
 
     // The gateway refuses to post t1's document as t2.
     expect(fn() => $tenants->runAs('t2', fn() => $gateway->post(['source_type' => $document->getMorphClass(), 'source_id' => (string) $document->id, 'items' => []])))
-        ->toThrow(RuntimeException::class, "belongs to accounting tenant 't1'");
+        ->toThrow(DomainException::class, "belongs to accounting tenant 't1'");
 
     // Run as t2: t1's document goes into t1's ledger; the legacy one (no recorded tenant) is skipped and fails closed.
     $tenants->runAs('t2', fn() => $this->artisan('inventory:accounting:sync')->assertFailed()->run());
@@ -379,6 +379,37 @@ test('real accounting 5.x column tenancy: sync posts each document as its record
         ->and($legacy->accounting_synced_at)->toBeNull()
         ->and($legacy->accounting_error)->toContain('No stored accounting tenant')
         ->and(DB::table('acc_journal_entries')->where('source_id', (string) $legacy->id)->exists())->toBeFalse();
+});
+
+test('real accounting 5.x column tenancy: another tenant cannot reverse a document, and a hidden journal is never skipped', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    config()->set('accounting.tenancy.mode', 'column');
+    foreach (['account_categories', 'accounts', 'services', 'service_accounts'] as $table) {
+        DB::table('acc_' . $table)->update(['tenant_id' => 't1']);
+    }
+    $tenants = app(ElgiborSolution\Support\Tenancy\TenantResolver::class);
+    $document = $tenants->runAs('t1', fn() => realReceipt('REAL-ACC-REV-T1'))->refresh();
+    $legacy = $tenants->runAs('t1', fn() => realReceipt('REAL-ACC-REV-LEGACY'))->refresh();
+    expect($document->accounting_journal_id)->not->toBeNull();
+    $ledgerRows = DB::table('inv_stock_ledgers')->count();
+
+    // Recorded under t1: t2 is refused before any stock change.
+    expect(fn() => $tenants->runAs('t2', fn() => app(InventoryManager::class)->reverse(new ReversalRequest($document->id, 'Wrong tenant'))))
+        ->toThrow(DomainException::class, "belongs to accounting tenant 't1'")
+        ->and(fn() => $tenants->runAs('t2', fn() => app(AccountingBridge::class)->reverse($document, 'Wrong tenant')))
+        ->toThrow(DomainException::class, "belongs to accounting tenant 't1'");
+    expect(Document::query()->where('reversal_of_id', $document->id)->exists())->toBeFalse()
+        ->and(DB::table('inv_stock_ledgers')->count())->toBe($ledgerRows);
+
+    // No recorded tenant (pre-release document) but a journal t2 cannot see: an error, not "(none required)".
+    $meta = $legacy->meta;
+    unset($meta['_accounting_context']['accounting_tenant']);
+    $legacy->forceFill(['meta' => $meta])->save();
+    $reversal = $tenants->runAs('t2', fn() => app(InventoryManager::class)->reverse(new ReversalRequest($legacy->id, 'Hidden journal')))->refresh();
+    expect($reversal->accounting_synced_at)->toBeNull()
+        ->and($reversal->accounting_error)->toContain('refusing to skip its reversal')
+        ->and(DB::table('acc_journal_entries')->where('is_reversal', true)->exists())->toBeFalse();
 });
 
 test('real accounting 5.x role context is opt-in: branch / product overrides apply only when enabled', function (): void {

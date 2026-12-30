@@ -79,6 +79,9 @@ closed (`TenantRequiredException`).
 Inventory tables are shared by all tenants in that mode, so each document records the accounting tenant it was created
 under (`meta._accounting_context.accounting_tenant`). `inventory:accounting:sync` posts every pending document as its
 recorded tenant (it can run with no tenant set), and the gateway refuses to post a document as any other tenant.
+Reversals fail closed the same way: reversing a document recorded under another tenant throws before any stock change,
+and a reversal whose original has a journal the current tenant cannot see records an error instead of being marked
+synced without reversing that journal.
 Documents created before this release have no recorded tenant: sync skips them, stores an `accounting_error` and exits
 with failure; post them yourself under the right tenant (`TenantResolver::runAs($tenant, fn () =>
 app(PostingEngine::class)->syncAccounting($id))`). With database-per-tenant (connection tenancy) each tenant has its own

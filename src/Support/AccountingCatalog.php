@@ -98,6 +98,16 @@ final class AccountingCatalog
         return $tenant === null || $tenant === '' ? null : (string) $tenant;
     }
 
+    /** 5.x column tenancy: fail closed on a document recorded under another accounting tenant than the current one. */
+    public static function assertDocumentTenant(Document $document): void
+    {
+        $current = self::columnTenant();
+        $stored = self::documentTenant($document);
+        if ($current !== null && $stored !== null && $stored !== $current) {
+            throw new \DomainException("Inventory document {$document->getKey()} belongs to accounting tenant '{$stored}'; refusing to use it as tenant '{$current}'.");
+        }
+    }
+
     private function roleAccount(?string $role): ?string
     {
         return $role !== null && $role !== '' && class_exists(self::ROLES) ? app(self::ROLES)->resolve($role) : null;
