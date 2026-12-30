@@ -99,6 +99,7 @@ test('real accounting fails closed before posting when Core has no service mappi
 
 test('real accounting reversal creates one linked reversing journal and rejects a second reversal', function (): void {
     config()->set('inventory.accounting.enabled', true);
+    config()->set('accounting.locale', 'en'); // 5.x messages default to Indonesian; 4.x ignores this key
     $document = realReceipt('REAL-ACC-REV')->refresh();
 
     app(AccountingBridge::class)->reverse($document, 'Correction');
