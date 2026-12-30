@@ -71,27 +71,30 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway,
 
     /**
      * laravel-accounting 5.x applies branch / product scoped account-role overrides from `branch_id` (also stored on
-     * the journal) and `product_id`. Branch: the document's organization or its nearest `branch` ancestor (inventory
-     * organization id). Product: the item id, only when every line of the document is that one item (journal lines
-     * are aggregated per document). Values a caller already set win. 4.x and other documents: payload unchanged.
+     * the journal) and `product_id`. Opt-in (inventory.accounting.role_context), because these are inventory ids and
+     * only fit apps whose accounting branch / product ids are the same. Branch: the document's organization or its
+     * nearest `branch` ancestor. Product: the item id, only when every line of the document is that one item (journal
+     * lines are aggregated per document). Values a caller already set win. 4.x and other documents: payload unchanged.
      *
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
      */
     private function withRoleContext(array $payload): array
     {
-        if (! class_exists(self::ROLES) || ($payload['source_type'] ?? null) !== (new Document())->getMorphClass()) {
+        $branch = (bool) config('inventory.accounting.role_context.branch', false);
+        $product = (bool) config('inventory.accounting.role_context.product', false);
+        if (! ($branch || $product) || ! class_exists(self::ROLES) || ($payload['source_type'] ?? null) !== (new Document())->getMorphClass()) {
             return $payload;
         }
         $document = Document::query()->find($payload['source_id'] ?? null);
         if ($document === null) {
             return $payload;
         }
-        $branch = $this->branchId((int) $document->organization_id);
-        if ($branch !== null) {
-            $payload += ['branch_id' => $branch];
+        $branchId = $branch ? $this->branchId((int) $document->organization_id) : null;
+        if ($branchId !== null) {
+            $payload += ['branch_id' => $branchId];
         }
-        $items = DocumentLine::query()->where('document_id', $document->getKey())->distinct()->pluck('item_id');
+        $items = $product ? DocumentLine::query()->where('document_id', $document->getKey())->distinct()->pluck('item_id') : collect();
         if ($items->count() === 1) {
             $payload['items'] = array_map(fn(array $item): array => $item + ['product_id' => (string) $items->first()], $payload['items'] ?? []);
         }

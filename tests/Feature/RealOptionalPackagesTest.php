@@ -327,14 +327,26 @@ test('real accounting 5.x column tenancy: the bridge only sees the current tenan
         ->and($tenants->runAs('t2', fn() => $catalog->missingServiceCodes(['PURCHASE_CREDIT'])))->toBe(['PURCHASE_CREDIT'])
         ->and($tenants->runAs('t2', fn() => $catalog->hasAccountMappings('PURCHASE_CREDIT')))->toBeFalse()
         ->and($tenants->runAs('t1', fn() => $catalog->hasAccountMappings('PURCHASE_CREDIT')))->toBeTrue();
+
+    $tenants->runAs('t1', fn() => app(AccountingBridge::class)->reverse($document, 'Correction'));
+    $reversalId = (string) DB::table('acc_journal_entries')->where('tenant_id', 't1')->where('is_reversal', true)->value('id');
+    expect($reversalId)->not->toBe('')
+        ->and($tenants->runAs('t1', fn() => $gateway->findReversalJournalId($journalId)))->toBe($reversalId)
+        ->and($tenants->runAs('t2', fn() => $gateway->findReversalJournalId($journalId)))->toBeNull();
+
+    // No current tenant: fails closed instead of reading every tenant's rows.
+    expect(fn() => $gateway->findOriginalJournalId($document->getMorphClass(), $document->id))->toThrow(ESolution\LaravelAccounting\Exceptions\TenantRequiredException::class)
+        ->and(fn() => $gateway->findReversalJournalId($journalId))->toThrow(ESolution\LaravelAccounting\Exceptions\TenantRequiredException::class)
+        ->and(fn() => $catalog->mappingKey('purchase_credit_ap_k'))->toThrow(ESolution\LaravelAccounting\Exceptions\TenantRequiredException::class);
 });
 
-test('real accounting 5.x applies branch and product scoped account-role overrides to inventory journals', function (): void {
+test('real accounting 5.x role context is opt-in: branch / product overrides apply only when enabled', function (): void {
     requireAccounting5();
     config()->set('inventory.accounting.enabled', true);
     $now = now();
     DB::table('inv_organizations')->insert(['id' => 10, 'type' => 'branch', 'code' => 'BR-10', 'name' => 'Branch 10']);
     DB::table('inv_organizations')->where('id', 1)->update(['parent_id' => 10]);
+    DB::table('inv_items')->insert(['id' => 3, 'sku' => 'STOCK-3', 'name' => 'Stock Item 3', 'item_type' => 'stock', 'item_category_id' => 1, 'base_uom_id' => 1, 'is_active' => true, 'created_at' => $now, 'updated_at' => $now]);
     $category = (string) DB::table('acc_account_categories')->value('id');
     $account = function (string $code) use ($category, $now): string {
         $id = (string) Str::uuid();
@@ -342,20 +354,53 @@ test('real accounting 5.x applies branch and product scoped account-role overrid
 
         return $id;
     };
+    $defaultAccount = (string) DB::table('acc_accounts')->where('code', '1300')->value('id');
     [$branchAccount, $productAccount] = [$account('1301'), $account('1302')];
     DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_inventory_d')->update(['account_id' => null, 'role_key' => 'persediaan']);
     $roles = ESolution\LaravelAccounting\Models\AccountRole::query();
-    $roles->create(['role_key' => 'persediaan', 'account_id' => (string) DB::table('acc_accounts')->where('code', '1300')->value('id')]);
+    $roles->create(['role_key' => 'persediaan', 'account_id' => $defaultAccount]);
     $roles->create(['role_key' => 'persediaan', 'scope_type' => 'branch', 'scope_id' => '10', 'account_id' => $branchAccount]);
-    $debitAccount = fn(Document $document): string => (string) DB::table('acc_journal_entry_details')
-        ->where('journal_entry_id', journalFor($document)->id)->where('debit', '>', 0)->value('account_id');
-
-    $branchReceipt = realReceipt('REAL-ACC-BRANCH')->refresh();
-    expect($branchReceipt->accounting_error)->toBeNull()
-        ->and($debitAccount($branchReceipt))->toBe($branchAccount)
-        ->and((string) journalFor($branchReceipt)->branch_id)->toBe('10');
-
     // Product beats branch (resolution order product, counterparty, branch, entity, default).
-    ESolution\LaravelAccounting\Models\AccountRole::query()->create(['role_key' => 'persediaan', 'scope_type' => 'product', 'scope_id' => '1', 'account_id' => $productAccount]);
-    expect($debitAccount(realReceipt('REAL-ACC-PRODUCT')->refresh()))->toBe($productAccount);
+    $roles->create(['role_key' => 'persediaan', 'scope_type' => 'product', 'scope_id' => '1', 'account_id' => $productAccount]);
+    $post = function (string $externalId, bool $branch, bool $product): object {
+        config()->set('inventory.accounting.role_context', ['branch' => $branch, 'product' => $product]);
+        $journal = journalFor(realReceipt($externalId)->refresh());
+
+        return (object) ['branch_id' => $journal->branch_id === null ? null : (string) $journal->branch_id, 'account' => (string) DB::table('acc_journal_entry_details')
+            ->where('journal_entry_id', $journal->id)->where('debit', '>', 0)->value('account_id')];
+    };
+
+    // Default config (env unset): neither is sent.
+    $default = journalFor(realReceipt('REAL-ACC-CTX-DEFAULT')->refresh());
+    expect($default->branch_id)->toBeNull()
+        ->and((string) DB::table('acc_journal_entry_details')->where('journal_entry_id', $default->id)->where('debit', '>', 0)->value('account_id'))->toBe($defaultAccount);
+    expect($post('REAL-ACC-CTX-OFF', false, false))->toEqual((object) ['branch_id' => null, 'account' => $defaultAccount])
+        ->and($post('REAL-ACC-CTX-BRANCH', true, false))->toEqual((object) ['branch_id' => '10', 'account' => $branchAccount])
+        ->and($post('REAL-ACC-CTX-PRODUCT', false, true))->toEqual((object) ['branch_id' => null, 'account' => $productAccount])
+        ->and($post('REAL-ACC-CTX-BOTH', true, true))->toEqual((object) ['branch_id' => '10', 'account' => $productAccount]);
+
+    // Mixed-item documents aggregate their lines, so they never send product_id: branch override, not product.
+    config()->set('inventory.accounting.role_context', ['branch' => true, 'product' => true]);
+    $mixed = app(InventoryManager::class)->post(new DocumentData(
+        type: 'purchase_receipt',
+        organizationId: 1,
+        trxDate: now()->toDateString(),
+        externalId: 'REAL-ACC-CTX-MIXED',
+        lines: [new LineData(1, 1, 1, 10, unitCost: 5), new LineData(3, 1, 1, 10, unitCost: 5)],
+        additionalJournalLines: [['mapping_key' => 'purchase_credit_ap_k', 'amount' => 100]],
+    ))->refresh();
+    expect($mixed->accounting_error)->toBeNull()
+        ->and(DB::table('acc_journal_entry_details')->where('journal_entry_id', journalFor($mixed)->id)->where('debit', '>', 0)->pluck('account_id')->map(fn($id) => (string) $id)->unique()->values()->all())->toBe([$branchAccount]);
+});
+
+test('real accounting 5.x validate: a role mapped only per branch is unresolved unless role_context.branch is on', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    config()->set('inventory.accounting.service_code_map', ['purchase_receipt' => 'PURCHASE_CREDIT']);
+    DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_inventory_d')->update(['account_id' => null, 'role_key' => 'persediaan']);
+    ESolution\LaravelAccounting\Models\AccountRole::query()->create(['role_key' => 'persediaan', 'scope_type' => 'branch', 'scope_id' => '10', 'account_id' => (string) DB::table('acc_accounts')->where('code', '1300')->value('id')]);
+
+    $this->artisan('inventory:accounting:validate')->expectsOutputToContain('purchase_credit_inventory_d (persediaan)')->assertSuccessful();
+    config()->set('inventory.accounting.role_context.branch', true);
+    $this->artisan('inventory:accounting:validate')->doesntExpectOutputToContain('purchase_credit_inventory_d (persediaan)')->assertSuccessful();
 });

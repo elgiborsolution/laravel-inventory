@@ -73,7 +73,11 @@ that require an explicit payload field, configure
 
 With laravel-accounting 5.x in column tenancy mode (`ACCOUNTING_TENANCY_MODE=column`), the bridge's read-only
 lookups (journal by source, reversal journal, service and mapping-key checks) are scoped to the current tenant from
-laravel-support's `TenantResolver`, like the accounting package's own queries.
+laravel-support's `TenantResolver`, like the accounting package's own queries. Without a current tenant they fail
+closed (`TenantRequiredException`), and so does `inventory:accounting:sync`: it re-posts every pending document under
+the current tenant, so run it inside the tenant's context (e.g. a host command that wraps it in
+`TenantResolver::runAs($tenant, ...)` for that tenant's documents). It has no `--tenant` option because inventory
+documents carry no accounting tenant to filter by.
 
 ## Compatibility audit
 
@@ -93,7 +97,9 @@ Audited against 4.x and 5.0 (CI runs the real-package tests against both). Under
   `beban_pokok_penjualan`, ...). The bridge resolves the role the same way, and `inventory:accounting:validate`
   warns about lines of the configured services that resolve to no account (map the role with
   `PUT account-roles/{role}` or `accounting:install`).
-- `LaravelAccountingJournalGateway` adds the 5.x role-override context: `branch_id` = inventory organization id of the
+- Opt-in (`inventory.accounting.role_context.branch` / `.product`, env `INVENTORY_ACCOUNTING_SEND_BRANCH` /
+  `INVENTORY_ACCOUNTING_SEND_PRODUCT`, both off by default; enable only when accounting branch / product ids are the
+  inventory ids): `LaravelAccountingJournalGateway` adds the 5.x role-override context: `branch_id` = inventory organization id of the
   document's organization or its nearest `branch` ancestor (also stored on the journal), and `product_id` = item id on
   every line when the document has a single item (lines are aggregated per document, so mixed-item documents send no
   product). Map overrides with `PUT account-roles/{role}` + `scope_type=branch|product`, `scope_id` = that id. Keys a

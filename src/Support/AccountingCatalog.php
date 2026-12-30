@@ -63,7 +63,8 @@ final class AccountingCatalog
             ->get([$prefix . 'service_accounts.*']);
         $unresolved = [];
         foreach ($rows as $row) {
-            if (! $row->is_dynamic && $row->account_id === null && $this->roleAccount($row->role_key ?? null) === null) {
+            if (! $row->is_dynamic && $row->account_id === null && $this->roleAccount($row->role_key ?? null) === null
+                && ! $this->hasBranchOverrides($row->role_key ?? null)) {
                 $unresolved[] = $row->mapping_key . ' (' . ($row->role_key ?? 'no role') . ')';
             }
         }
@@ -80,6 +81,13 @@ final class AccountingCatalog
     private function roleAccount(?string $role): ?string
     {
         return $role !== null && $role !== '' && class_exists(self::ROLES) ? app(self::ROLES)->resolve($role) : null;
+    }
+
+    /** With role_context.branch on, a role mapped only per branch resolves for those branches' documents. */
+    private function hasBranchOverrides(?string $role): bool
+    {
+        return $role !== null && $role !== '' && class_exists(self::ROLES) && config('inventory.accounting.role_context.branch', false)
+            && $this->table('account_roles')->where('role_key', $role)->where('scope_type', 'branch')->whereNotNull('account_id')->exists();
     }
 
     private function table(string $name): Builder

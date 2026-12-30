@@ -40,6 +40,13 @@ return [
         // Warehouse id => inventory account id ('default' for the rest). A transfer journals only when the
         // source and destination resolve to different accounts; mapping keys: document_mapping_keys.warehouse_transfer.
         'warehouse_inventory_accounts' => [],
+        // laravel-accounting 5.x only: send branch_id (the document's organization or nearest `branch` ancestor) /
+        // product_id (single-item documents) for branch / product scoped account-role overrides. These are inventory
+        // ids: enable only when your accounting branch / product ids are the same ids. A caller's own value wins.
+        'role_context' => [
+            'branch' => env('INVENTORY_ACCOUNTING_SEND_BRANCH', false),
+            'product' => env('INVENTORY_ACCOUNTING_SEND_PRODUCT', false),
+        ],
     ],
     'approval' => [
         // Add inventory documents to approval-flow.approvable_types when approval-flow is installed.

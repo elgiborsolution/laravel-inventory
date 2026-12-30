@@ -75,8 +75,20 @@ Accounting is off by default:
         'purchase_receipt' => 'PURCHASE_CREDIT',
         'warehouse_transfer.intra_company' => null,
     ],
+    // laravel-accounting 5.x, opt-in: send inventory organization / item ids as branch_id / product_id
+    'role_context' => [
+        'branch' => env('INVENTORY_ACCOUNTING_SEND_BRANCH', false),
+        'product' => env('INVENTORY_ACCOUNTING_SEND_PRODUCT', false),
+    ],
 ],
 ```
+
+`role_context` feeds laravel-accounting 5.x branch / product scoped account-role
+overrides. It sends inventory ids (the document's organization or nearest
+`branch` ancestor, and the item id for single-item documents), so enable it only
+when your accounting branch / product ids are those same ids; otherwise the
+branch dimension and overrides would use the wrong ids. Values your own payload
+already sets win.
 
 When enabling it, install `elgibor-solution/laravel-accounting` in the host
 project and validate deployment prerequisites:

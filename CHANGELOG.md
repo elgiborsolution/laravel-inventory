@@ -9,8 +9,12 @@ All notable changes to this project are documented here. The format follows
 - Accounting bridge supports laravel-accounting 5.x besides 4.x: lookups honour 5.x column tenancy, mapping lines
   without an account resolve through their account role, and `inventory:accounting:validate` warns about lines of
   the configured services that resolve to no account. CI runs the real-package tests against 4.x and 5.x.
-- With laravel-accounting 5.x the bridge sends `branch_id` (the document's branch organization) and, for single-item
-  documents, `product_id`, so branch / product scoped account-role overrides apply.
+- With laravel-accounting 5.x the bridge can send `branch_id` (the document's branch organization) and, for
+  single-item documents, `product_id`, so branch / product scoped account-role overrides apply. Opt-in via
+  `inventory.accounting.role_context` (`INVENTORY_ACCOUNTING_SEND_BRANCH` / `INVENTORY_ACCOUNTING_SEND_PRODUCT`, off by
+  default): they are inventory ids, so enable them only when accounting uses the same branch / product ids.
+- In 5.x column tenancy, `inventory:accounting:sync` must run with a current tenant (it fails closed with
+  `TenantRequiredException` otherwise), see docs/ACCOUNTING_BRIDGE.md.
 
 ## [4.5.0] - 2026-12-27
 
