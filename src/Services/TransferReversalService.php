@@ -20,6 +20,7 @@ use ESolution\Inventory\Models\DocumentLine;
 use ESolution\Inventory\Models\Item;
 use ESolution\Inventory\Models\Serial;
 use ESolution\Inventory\Models\StockLedger;
+use ESolution\Inventory\Support\AccountingCatalog;
 use ESolution\Inventory\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 
@@ -261,6 +262,7 @@ final class TransferReversalService
         return DB::transaction(function () use ($request, $key, $hash, $itemIds): Document {
             $this->lockItems($itemIds);
             $original = Document::query()->lockForUpdate()->findOrFail($request->documentId);
+            AccountingCatalog::assertDocumentTenant($original);
             app(StockLockService::class)->lockWarehouses($original->lines()->pluck('warehouse_id')->all());
             $this->engine->lockSerials($original->lines()->pluck('serial_id')->all());
             $existing = Document::query()->where('reversal_of_id', $original->id)->lockForUpdate()->first();

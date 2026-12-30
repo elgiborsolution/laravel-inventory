@@ -99,6 +99,7 @@ test('real accounting fails closed before posting when Core has no service mappi
 
 test('real accounting reversal creates one linked reversing journal and rejects a second reversal', function (): void {
     config()->set('inventory.accounting.enabled', true);
+    config()->set('accounting.locale', 'en'); // 5.x messages default to Indonesian; 4.x ignores this key
     $document = realReceipt('REAL-ACC-REV')->refresh();
 
     app(AccountingBridge::class)->reverse($document, 'Correction');
@@ -273,4 +274,205 @@ test('real accounting validation and posting reject non-dynamic transfer keys wi
     expect(fn() => realTransfer('REAL-TR-STATIC'))->toThrow(AccountingMappingIncompleteException::class, 'must be dynamic');
     expect(Document::query()->where('document_type', 'warehouse_transfer')->exists())->toBeFalse()
         ->and(DB::table('acc_journal_entries')->count())->toBe(1);
+});
+
+/* laravel-accounting 5.x only (account roles, column tenancy); skipped against 4.x. */
+function requireAccounting5(): void
+{
+    if (! class_exists('ESolution\\LaravelAccounting\\Services\\AccountRoleService')) {
+        test()->markTestSkipped('Needs laravel-accounting 5.x.');
+    }
+}
+
+test('real accounting 5.x resolves a mapping line without an account through its account role', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    config()->set('inventory.accounting.service_code_map', ['purchase_receipt' => 'PURCHASE_CREDIT']);
+    $inventory = (string) DB::table('acc_accounts')->where('code', '1300')->value('id');
+    DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_inventory_d')->update(['account_id' => null, 'role_key' => 'persediaan']);
+
+    $this->artisan('inventory:accounting:validate')
+        ->expectsOutputToContain('purchase_credit_inventory_d (persediaan)')
+        ->assertSuccessful();
+    expect(app(ESolution\Inventory\Support\AccountingCatalog::class)->mappingKey('purchase_credit_inventory_d')['account_id'])->toBeNull();
+
+    ESolution\LaravelAccounting\Models\AccountRole::query()->create(['role_key' => 'persediaan', 'account_id' => $inventory]);
+
+    $this->artisan('inventory:accounting:validate')
+        ->doesntExpectOutputToContain('purchase_credit_inventory_d (persediaan)')
+        ->assertSuccessful();
+    expect(app(ESolution\Inventory\Support\AccountingCatalog::class)->mappingKey('purchase_credit_inventory_d')['account_id'])->toBe($inventory);
+    $journal = journalFor(realReceipt('REAL-ACC-ROLE')->refresh());
+    expect(DB::table('acc_journal_entry_details')->where('journal_entry_id', $journal->id)->where('debit', '>', 0)->value('account_id'))->toBe($inventory);
+});
+
+test('real accounting 5.x column tenancy: the bridge only sees the current tenant\'s journals and mappings', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    config()->set('accounting.tenancy.mode', 'column');
+    foreach (['account_categories', 'accounts', 'services', 'service_accounts'] as $table) {
+        DB::table('acc_' . $table)->update(['tenant_id' => 't1']);
+    }
+    $tenants = app(ElgiborSolution\Support\Tenancy\TenantResolver::class);
+    $gateway = app(ESolution\Inventory\Bridges\LaravelAccountingJournalGateway::class);
+    $catalog = app(ESolution\Inventory\Support\AccountingCatalog::class);
+
+    $document = $tenants->runAs('t1', fn() => realReceipt('REAL-ACC-T1')->refresh());
+    $journalId = (string) DB::table('acc_journal_entries')->where('tenant_id', 't1')->value('id');
+
+    expect($document->accounting_journal_id)->toBe($journalId)
+        ->and($tenants->runAs('t1', fn() => $gateway->findOriginalJournalId($document->getMorphClass(), $document->id)))->toBe($journalId)
+        ->and($tenants->runAs('t2', fn() => $gateway->findOriginalJournalId($document->getMorphClass(), $document->id)))->toBeNull()
+        ->and($tenants->runAs('t2', fn() => $catalog->mappingKey('purchase_credit_ap_k')))->toBeNull()
+        ->and($tenants->runAs('t2', fn() => $catalog->missingServiceCodes(['PURCHASE_CREDIT'])))->toBe(['PURCHASE_CREDIT'])
+        ->and($tenants->runAs('t2', fn() => $catalog->hasAccountMappings('PURCHASE_CREDIT')))->toBeFalse()
+        ->and($tenants->runAs('t1', fn() => $catalog->hasAccountMappings('PURCHASE_CREDIT')))->toBeTrue();
+
+    $tenants->runAs('t1', fn() => app(AccountingBridge::class)->reverse($document, 'Correction'));
+    $reversalId = (string) DB::table('acc_journal_entries')->where('tenant_id', 't1')->where('is_reversal', true)->value('id');
+    expect($reversalId)->not->toBe('')
+        ->and($tenants->runAs('t1', fn() => $gateway->findReversalJournalId($journalId)))->toBe($reversalId)
+        ->and($tenants->runAs('t2', fn() => $gateway->findReversalJournalId($journalId)))->toBeNull();
+
+    // No current tenant: fails closed instead of reading every tenant's rows.
+    expect(fn() => $gateway->findOriginalJournalId($document->getMorphClass(), $document->id))->toThrow(ESolution\LaravelAccounting\Exceptions\TenantRequiredException::class)
+        ->and(fn() => $gateway->findReversalJournalId($journalId))->toThrow(ESolution\LaravelAccounting\Exceptions\TenantRequiredException::class)
+        ->and(fn() => $catalog->mappingKey('purchase_credit_ap_k'))->toThrow(ESolution\LaravelAccounting\Exceptions\TenantRequiredException::class);
+});
+
+test('real accounting 5.x column tenancy: sync posts each document as its recorded tenant, never the runner\'s', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    // Connection mode (the default): nothing recorded, sync unchanged (covered by Phase2AccountingBridgeTest).
+    expect(realReceipt('REAL-ACC-SYNC-CONN')->meta['_accounting_context'])->not->toHaveKey('accounting_tenant');
+
+    config()->set('accounting.tenancy.mode', 'column');
+    foreach (['account_categories', 'accounts', 'services', 'service_accounts'] as $table) {
+        DB::table('acc_' . $table)->update(['tenant_id' => 't1']);
+    }
+    $tenants = app(ElgiborSolution\Support\Tenancy\TenantResolver::class);
+    $gateway = app(ESolution\Inventory\Bridges\LaravelAccountingJournalGateway::class);
+    // An unmapped line makes the post-commit journal fail, so the documents stay pending for sync.
+    $apLine = (array) DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_ap_k')->first();
+    DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_ap_k')->delete();
+    $document = $tenants->runAs('t1', fn() => realReceipt('REAL-ACC-SYNC-T1'))->refresh();
+    $legacy = $tenants->runAs('t1', fn() => realReceipt('REAL-ACC-SYNC-LEGACY'))->refresh();
+    DB::table('acc_service_accounts')->insert($apLine);
+    $meta = $legacy->meta;
+    unset($meta['_accounting_context']['accounting_tenant']);
+    $legacy->forceFill(['meta' => $meta])->save();
+    expect($document->accounting_synced_at)->toBeNull()
+        ->and($document->meta['_accounting_context']['accounting_tenant'])->toBe('t1');
+
+    // The gateway refuses to post t1's document as t2.
+    expect(fn() => $tenants->runAs('t2', fn() => $gateway->post(['source_type' => $document->getMorphClass(), 'source_id' => (string) $document->id, 'items' => []])))
+        ->toThrow(DomainException::class, "belongs to accounting tenant 't1'");
+
+    // Run as t2: t1's document goes into t1's ledger; the legacy one (no recorded tenant) is skipped and fails closed.
+    $tenants->runAs('t2', fn() => $this->artisan('inventory:accounting:sync')->assertFailed()->run());
+
+    $document->refresh();
+    $legacy->refresh();
+    expect($document->accounting_synced_at)->not->toBeNull()
+        ->and((string) DB::table('acc_journal_entries')->where('id', $document->accounting_journal_id)->value('tenant_id'))->toBe('t1')
+        ->and(DB::table('acc_journal_entries')->where('tenant_id', 't2')->count())->toBe(0)
+        ->and($legacy->accounting_synced_at)->toBeNull()
+        ->and($legacy->accounting_error)->toContain('No stored accounting tenant')
+        ->and(DB::table('acc_journal_entries')->where('source_id', (string) $legacy->id)->exists())->toBeFalse();
+});
+
+test('real accounting 5.x column tenancy: another tenant cannot reverse a document, and a hidden journal is never skipped', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    config()->set('accounting.tenancy.mode', 'column');
+    foreach (['account_categories', 'accounts', 'services', 'service_accounts'] as $table) {
+        DB::table('acc_' . $table)->update(['tenant_id' => 't1']);
+    }
+    $tenants = app(ElgiborSolution\Support\Tenancy\TenantResolver::class);
+    $document = $tenants->runAs('t1', fn() => realReceipt('REAL-ACC-REV-T1'))->refresh();
+    $legacy = $tenants->runAs('t1', fn() => realReceipt('REAL-ACC-REV-LEGACY'))->refresh();
+    expect($document->accounting_journal_id)->not->toBeNull();
+    $ledgerRows = DB::table('inv_stock_ledgers')->count();
+
+    // Recorded under t1: t2 is refused before any stock change.
+    expect(fn() => $tenants->runAs('t2', fn() => app(InventoryManager::class)->reverse(new ReversalRequest($document->id, 'Wrong tenant'))))
+        ->toThrow(DomainException::class, "belongs to accounting tenant 't1'")
+        ->and(fn() => $tenants->runAs('t2', fn() => app(AccountingBridge::class)->reverse($document, 'Wrong tenant')))
+        ->toThrow(DomainException::class, "belongs to accounting tenant 't1'");
+    expect(Document::query()->where('reversal_of_id', $document->id)->exists())->toBeFalse()
+        ->and(DB::table('inv_stock_ledgers')->count())->toBe($ledgerRows);
+
+    // No recorded tenant (pre-release document) but a journal t2 cannot see: an error, not "(none required)".
+    $meta = $legacy->meta;
+    unset($meta['_accounting_context']['accounting_tenant']);
+    $legacy->forceFill(['meta' => $meta])->save();
+    $reversal = $tenants->runAs('t2', fn() => app(InventoryManager::class)->reverse(new ReversalRequest($legacy->id, 'Hidden journal')))->refresh();
+    expect($reversal->accounting_synced_at)->toBeNull()
+        ->and($reversal->accounting_error)->toContain('refusing to skip its reversal')
+        ->and(DB::table('acc_journal_entries')->where('is_reversal', true)->exists())->toBeFalse();
+});
+
+test('real accounting 5.x role context is opt-in: branch / product overrides apply only when enabled', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    $now = now();
+    DB::table('inv_organizations')->insert(['id' => 10, 'type' => 'branch', 'code' => 'BR-10', 'name' => 'Branch 10']);
+    DB::table('inv_organizations')->where('id', 1)->update(['parent_id' => 10]);
+    DB::table('inv_items')->insert(['id' => 3, 'sku' => 'STOCK-3', 'name' => 'Stock Item 3', 'item_type' => 'stock', 'item_category_id' => 1, 'base_uom_id' => 1, 'is_active' => true, 'created_at' => $now, 'updated_at' => $now]);
+    $category = (string) DB::table('acc_account_categories')->value('id');
+    $account = function (string $code) use ($category, $now): string {
+        $id = (string) Str::uuid();
+        DB::table('acc_accounts')->insert(['id' => $id, 'category_id' => $category, 'code' => $code, 'name' => $code, 'created_at' => $now, 'updated_at' => $now]);
+
+        return $id;
+    };
+    $defaultAccount = (string) DB::table('acc_accounts')->where('code', '1300')->value('id');
+    [$branchAccount, $productAccount] = [$account('1301'), $account('1302')];
+    DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_inventory_d')->update(['account_id' => null, 'role_key' => 'persediaan']);
+    $roles = ESolution\LaravelAccounting\Models\AccountRole::query();
+    $roles->create(['role_key' => 'persediaan', 'account_id' => $defaultAccount]);
+    $roles->create(['role_key' => 'persediaan', 'scope_type' => 'branch', 'scope_id' => '10', 'account_id' => $branchAccount]);
+    // Product beats branch (resolution order product, counterparty, branch, entity, default).
+    $roles->create(['role_key' => 'persediaan', 'scope_type' => 'product', 'scope_id' => '1', 'account_id' => $productAccount]);
+    $post = function (string $externalId, bool $branch, bool $product): object {
+        config()->set('inventory.accounting.role_context', ['branch' => $branch, 'product' => $product]);
+        $journal = journalFor(realReceipt($externalId)->refresh());
+
+        return (object) ['branch_id' => $journal->branch_id === null ? null : (string) $journal->branch_id, 'account' => (string) DB::table('acc_journal_entry_details')
+            ->where('journal_entry_id', $journal->id)->where('debit', '>', 0)->value('account_id')];
+    };
+
+    // Default config (env unset): neither is sent.
+    $default = journalFor(realReceipt('REAL-ACC-CTX-DEFAULT')->refresh());
+    expect($default->branch_id)->toBeNull()
+        ->and((string) DB::table('acc_journal_entry_details')->where('journal_entry_id', $default->id)->where('debit', '>', 0)->value('account_id'))->toBe($defaultAccount);
+    expect($post('REAL-ACC-CTX-OFF', false, false))->toEqual((object) ['branch_id' => null, 'account' => $defaultAccount])
+        ->and($post('REAL-ACC-CTX-BRANCH', true, false))->toEqual((object) ['branch_id' => '10', 'account' => $branchAccount])
+        ->and($post('REAL-ACC-CTX-PRODUCT', false, true))->toEqual((object) ['branch_id' => null, 'account' => $productAccount])
+        ->and($post('REAL-ACC-CTX-BOTH', true, true))->toEqual((object) ['branch_id' => '10', 'account' => $productAccount]);
+
+    // Mixed-item documents aggregate their lines, so they never send product_id: branch override, not product.
+    config()->set('inventory.accounting.role_context', ['branch' => true, 'product' => true]);
+    $mixed = app(InventoryManager::class)->post(new DocumentData(
+        type: 'purchase_receipt',
+        organizationId: 1,
+        trxDate: now()->toDateString(),
+        externalId: 'REAL-ACC-CTX-MIXED',
+        lines: [new LineData(1, 1, 1, 10, unitCost: 5), new LineData(3, 1, 1, 10, unitCost: 5)],
+        additionalJournalLines: [['mapping_key' => 'purchase_credit_ap_k', 'amount' => 100]],
+    ))->refresh();
+    expect($mixed->accounting_error)->toBeNull()
+        ->and(DB::table('acc_journal_entry_details')->where('journal_entry_id', journalFor($mixed)->id)->where('debit', '>', 0)->pluck('account_id')->map(fn($id) => (string) $id)->unique()->values()->all())->toBe([$branchAccount]);
+});
+
+test('real accounting 5.x validate: a role mapped only per branch is unresolved unless role_context.branch is on', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    config()->set('inventory.accounting.service_code_map', ['purchase_receipt' => 'PURCHASE_CREDIT']);
+    DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_inventory_d')->update(['account_id' => null, 'role_key' => 'persediaan']);
+    ESolution\LaravelAccounting\Models\AccountRole::query()->create(['role_key' => 'persediaan', 'scope_type' => 'branch', 'scope_id' => '10', 'account_id' => (string) DB::table('acc_accounts')->where('code', '1300')->value('id')]);
+
+    $this->artisan('inventory:accounting:validate')->expectsOutputToContain('purchase_credit_inventory_d (persediaan)')->assertSuccessful();
+    config()->set('inventory.accounting.role_context.branch', true);
+    $this->artisan('inventory:accounting:validate')->doesntExpectOutputToContain('purchase_credit_inventory_d (persediaan)')->assertSuccessful();
 });

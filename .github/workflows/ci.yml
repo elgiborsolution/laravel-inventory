@@ -136,11 +136,13 @@ jobs:
       - run: vendor/bin/pest
 
   optional-packages:
-    name: Optional packages (real accounting + approval, ${{ matrix.driver }})
+    name: Optional packages (real accounting ${{ matrix.accounting }} + approval, ${{ matrix.driver }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        driver: [sqlite, mysql, pgsql]
+        accounting: ['^4.0', '^5.0']
         include:
           - driver: sqlite
             port: ''
@@ -183,8 +185,10 @@ jobs:
           tools: composer:v2
       # The real optional packages are installed only in this job; other jobs keep testing them absent.
       - name: Install the real optional packages
+        env:
+          ACCOUNTING: ${{ matrix.accounting }}
         run: |
-          composer require --dev --no-update "elgibor-solution/laravel-accounting:^4.0" "e-solution/laravel-approval-flow:^2.0"
+          composer require --dev --no-update "elgibor-solution/laravel-accounting:$ACCOUNTING" "e-solution/laravel-approval-flow:^2.0"
           composer update --prefer-dist --no-interaction --no-progress
       - name: Real-package bridge fixtures and approval concurrency
         run: >-

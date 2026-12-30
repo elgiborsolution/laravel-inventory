@@ -3,6 +3,22 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- Accounting bridge supports laravel-accounting 5.x besides 4.x: lookups honour 5.x column tenancy, mapping lines
+  without an account resolve through their account role, and `inventory:accounting:validate` warns about lines of
+  the configured services that resolve to no account. CI runs the real-package tests against 4.x and 5.x.
+- With laravel-accounting 5.x the bridge can send `branch_id` (the document's branch organization) and, for
+  single-item documents, `product_id`, so branch / product scoped account-role overrides apply. Opt-in via
+  `inventory.accounting.role_context` (`INVENTORY_ACCOUNTING_SEND_BRANCH` / `INVENTORY_ACCOUNTING_SEND_PRODUCT`, off by
+  default): they are inventory ids, so enable them only when accounting uses the same branch / product ids.
+- In 5.x column tenancy, documents record the accounting tenant they were created under;
+  `inventory:accounting:sync` posts each one as that tenant and the gateway refuses a cross-tenant post or reversal
+  (reversing another tenant's document throws before any stock change). Documents
+  created before this release have no recorded tenant and are skipped by sync (with an `accounting_error`) until
+  posted under the right tenant, see docs/ACCOUNTING_BRIDGE.md.
+
 ## [4.5.0] - 2026-12-27
 
 Minor release, opt-in feature. Upgrade notes: [UPGRADE.md](UPGRADE.md#from-44-to-45).
