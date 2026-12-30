@@ -5,6 +5,9 @@ namespace ESolution\Inventory\Bridges;
 use ESolution\Inventory\Contracts\AccountingJournalGateway;
 use ESolution\Inventory\Contracts\FindsReversalJournal;
 use ESolution\Inventory\Contracts\InspectsMappingKeys;
+use ESolution\Inventory\Models\Document;
+use ESolution\Inventory\Models\DocumentLine;
+use ESolution\Inventory\Models\Organization;
 use ESolution\Inventory\Support\AccountingCatalog;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\Query\Builder;
@@ -15,6 +18,8 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway,
 {
     private const JOURNAL_SERVICE = 'ESolution\\LaravelAccounting\\Services\\JournalService';
 
+    private const ROLES = 'ESolution\\LaravelAccounting\\Services\\AccountRoleService';
+
     public function __construct(private readonly Container $container) {}
 
     public function post(array $payload, mixed $tenantIdentity = null): string
@@ -24,7 +29,7 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway,
         if (is_string($tenantKey) && $tenantKey !== '' && $tenantIdentity !== null) {
             $payload[$tenantKey] = $tenantIdentity;
         }
-        $journal = $service->journalByMapping($payload);
+        $journal = $service->journalByMapping($this->withRoleContext($payload));
         $id = is_object($journal) ? ($journal->id ?? null) : null;
         if ($id === null) {
             throw new RuntimeException('Accounting JournalService did not return a journal id.');
@@ -62,6 +67,53 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway,
     public function mappingKey(string $mappingKey): ?array
     {
         return (new AccountingCatalog())->mappingKey($mappingKey);
+    }
+
+    /**
+     * laravel-accounting 5.x applies branch / product scoped account-role overrides from `branch_id` (also stored on
+     * the journal) and `product_id`. Branch: the document's organization or its nearest `branch` ancestor (inventory
+     * organization id). Product: the item id, only when every line of the document is that one item (journal lines
+     * are aggregated per document). Values a caller already set win. 4.x and other documents: payload unchanged.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function withRoleContext(array $payload): array
+    {
+        if (! class_exists(self::ROLES) || ($payload['source_type'] ?? null) !== (new Document())->getMorphClass()) {
+            return $payload;
+        }
+        $document = Document::query()->find($payload['source_id'] ?? null);
+        if ($document === null) {
+            return $payload;
+        }
+        $branch = $this->branchId((int) $document->organization_id);
+        if ($branch !== null) {
+            $payload += ['branch_id' => $branch];
+        }
+        $items = DocumentLine::query()->where('document_id', $document->getKey())->distinct()->pluck('item_id');
+        if ($items->count() === 1) {
+            $payload['items'] = array_map(fn(array $item): array => $item + ['product_id' => (string) $items->first()], $payload['items'] ?? []);
+        }
+
+        return $payload;
+    }
+
+    private function branchId(int $organizationId): ?string
+    {
+        // Bounded walk: organization trees are a few levels deep (holding > company > ... > warehouse).
+        for ($id = $organizationId, $depth = 0; $id !== 0 && $depth < 16; $depth++) {
+            $node = Organization::query()->find($id, ['id', 'type', 'parent_id']);
+            if ($node === null) {
+                return null;
+            }
+            if ($node->type === 'branch') {
+                return (string) $node->id;
+            }
+            $id = (int) $node->parent_id;
+        }
+
+        return null;
     }
 
     private function journals(): Builder

@@ -327,3 +327,34 @@ test('real accounting 5.x column tenancy: the bridge only sees the current tenan
         ->and($tenants->runAs('t2', fn() => $catalog->hasAccountMappings('PURCHASE_CREDIT')))->toBeFalse()
         ->and($tenants->runAs('t1', fn() => $catalog->hasAccountMappings('PURCHASE_CREDIT')))->toBeTrue();
 });
+
+test('real accounting 5.x applies branch and product scoped account-role overrides to inventory journals', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    $now = now();
+    DB::table('inv_organizations')->insert(['id' => 10, 'type' => 'branch', 'code' => 'BR-10', 'name' => 'Branch 10']);
+    DB::table('inv_organizations')->where('id', 1)->update(['parent_id' => 10]);
+    $category = (string) DB::table('acc_account_categories')->value('id');
+    $account = function (string $code) use ($category, $now): string {
+        $id = (string) Str::uuid();
+        DB::table('acc_accounts')->insert(['id' => $id, 'category_id' => $category, 'code' => $code, 'name' => $code, 'created_at' => $now, 'updated_at' => $now]);
+
+        return $id;
+    };
+    [$branchAccount, $productAccount] = [$account('1301'), $account('1302')];
+    DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_inventory_d')->update(['account_id' => null, 'role_key' => 'persediaan']);
+    $roles = ESolution\LaravelAccounting\Models\AccountRole::query();
+    $roles->create(['role_key' => 'persediaan', 'account_id' => (string) DB::table('acc_accounts')->where('code', '1300')->value('id')]);
+    $roles->create(['role_key' => 'persediaan', 'scope_type' => 'branch', 'scope_id' => '10', 'account_id' => $branchAccount]);
+    $debitAccount = fn(Document $document): string => (string) DB::table('acc_journal_entry_details')
+        ->where('journal_entry_id', journalFor($document)->id)->where('debit', '>', 0)->value('account_id');
+
+    $branchReceipt = realReceipt('REAL-ACC-BRANCH')->refresh();
+    expect($branchReceipt->accounting_error)->toBeNull()
+        ->and($debitAccount($branchReceipt))->toBe($branchAccount)
+        ->and((string) journalFor($branchReceipt)->branch_id)->toBe('10');
+
+    // Product beats branch (resolution order product, counterparty, branch, entity, default).
+    ESolution\LaravelAccounting\Models\AccountRole::query()->create(['role_key' => 'persediaan', 'scope_type' => 'product', 'scope_id' => '1', 'account_id' => $productAccount]);
+    expect($debitAccount(realReceipt('REAL-ACC-PRODUCT')->refresh()))->toBe($productAccount);
+});

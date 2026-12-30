@@ -93,6 +93,11 @@ Audited against 4.x and 5.0 (CI runs the real-package tests against both). Under
   `beban_pokok_penjualan`, ...). The bridge resolves the role the same way, and `inventory:accounting:validate`
   warns about lines of the configured services that resolve to no account (map the role with
   `PUT account-roles/{role}` or `accounting:install`).
+- `LaravelAccountingJournalGateway` adds the 5.x role-override context: `branch_id` = inventory organization id of the
+  document's organization or its nearest `branch` ancestor (also stored on the journal), and `product_id` = item id on
+  every line when the document has a single item (lines are aggregated per document, so mixed-item documents send no
+  product). Map overrides with `PUT account-roles/{role}` + `scope_type=branch|product`, `scope_id` = that id. Keys a
+  caller already set win; 4.x and custom gateways get the unchanged payload.
 - A reversed journal gets status `reversed`; the bridge finds originals and reversals by `is_reversal` /
   `reversal_of_id`, so this does not change its behaviour. `reverse($id, $reason)` keeps the reversal date default.
 - Inventory journals use the document's morph class as `source_type`, never one of 5.0's reserved values
