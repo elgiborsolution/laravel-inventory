@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [4.6.0] - 2026-12-30
 
 ### Added
 - Accounting bridge supports laravel-accounting 5.x besides 4.x: lookups honour 5.x column tenancy, mapping lines
