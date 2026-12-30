@@ -13,8 +13,10 @@ All notable changes to this project are documented here. The format follows
   single-item documents, `product_id`, so branch / product scoped account-role overrides apply. Opt-in via
   `inventory.accounting.role_context` (`INVENTORY_ACCOUNTING_SEND_BRANCH` / `INVENTORY_ACCOUNTING_SEND_PRODUCT`, off by
   default): they are inventory ids, so enable them only when accounting uses the same branch / product ids.
-- In 5.x column tenancy, `inventory:accounting:sync` must run with a current tenant (it fails closed with
-  `TenantRequiredException` otherwise), see docs/ACCOUNTING_BRIDGE.md.
+- In 5.x column tenancy, documents record the accounting tenant they were created under;
+  `inventory:accounting:sync` posts each one as that tenant and the gateway refuses a cross-tenant post. Documents
+  created before this release have no recorded tenant and are skipped by sync (with an `accounting_error`) until
+  posted under the right tenant, see docs/ACCOUNTING_BRIDGE.md.
 
 ## [4.5.0] - 2026-12-27
 

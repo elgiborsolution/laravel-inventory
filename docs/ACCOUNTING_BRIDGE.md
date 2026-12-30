@@ -74,10 +74,15 @@ that require an explicit payload field, configure
 With laravel-accounting 5.x in column tenancy mode (`ACCOUNTING_TENANCY_MODE=column`), the bridge's read-only
 lookups (journal by source, reversal journal, service and mapping-key checks) are scoped to the current tenant from
 laravel-support's `TenantResolver`, like the accounting package's own queries. Without a current tenant they fail
-closed (`TenantRequiredException`), and so does `inventory:accounting:sync`: it re-posts every pending document under
-the current tenant, so run it inside the tenant's context (e.g. a host command that wraps it in
-`TenantResolver::runAs($tenant, ...)` for that tenant's documents). It has no `--tenant` option because inventory
-documents carry no accounting tenant to filter by.
+closed (`TenantRequiredException`).
+
+Inventory tables are shared by all tenants in that mode, so each document records the accounting tenant it was created
+under (`meta._accounting_context.accounting_tenant`). `inventory:accounting:sync` posts every pending document as its
+recorded tenant (it can run with no tenant set), and the gateway refuses to post a document as any other tenant.
+Documents created before this release have no recorded tenant: sync skips them, stores an `accounting_error` and exits
+with failure; post them yourself under the right tenant (`TenantResolver::runAs($tenant, fn () =>
+app(PostingEngine::class)->syncAccounting($id))`). With database-per-tenant (connection tenancy) each tenant has its own
+inventory and accounting tables, so none of this applies and sync is unchanged.
 
 ## Compatibility audit
 

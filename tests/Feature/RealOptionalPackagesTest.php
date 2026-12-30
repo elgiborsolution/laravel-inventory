@@ -340,6 +340,47 @@ test('real accounting 5.x column tenancy: the bridge only sees the current tenan
         ->and(fn() => $catalog->mappingKey('purchase_credit_ap_k'))->toThrow(ESolution\LaravelAccounting\Exceptions\TenantRequiredException::class);
 });
 
+test('real accounting 5.x column tenancy: sync posts each document as its recorded tenant, never the runner\'s', function (): void {
+    requireAccounting5();
+    config()->set('inventory.accounting.enabled', true);
+    // Connection mode (the default): nothing recorded, sync unchanged (covered by Phase2AccountingBridgeTest).
+    expect(realReceipt('REAL-ACC-SYNC-CONN')->meta['_accounting_context'])->not->toHaveKey('accounting_tenant');
+
+    config()->set('accounting.tenancy.mode', 'column');
+    foreach (['account_categories', 'accounts', 'services', 'service_accounts'] as $table) {
+        DB::table('acc_' . $table)->update(['tenant_id' => 't1']);
+    }
+    $tenants = app(ElgiborSolution\Support\Tenancy\TenantResolver::class);
+    $gateway = app(ESolution\Inventory\Bridges\LaravelAccountingJournalGateway::class);
+    // An unmapped line makes the post-commit journal fail, so the documents stay pending for sync.
+    $apLine = (array) DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_ap_k')->first();
+    DB::table('acc_service_accounts')->where('mapping_key', 'purchase_credit_ap_k')->delete();
+    $document = $tenants->runAs('t1', fn() => realReceipt('REAL-ACC-SYNC-T1'))->refresh();
+    $legacy = $tenants->runAs('t1', fn() => realReceipt('REAL-ACC-SYNC-LEGACY'))->refresh();
+    DB::table('acc_service_accounts')->insert($apLine);
+    $meta = $legacy->meta;
+    unset($meta['_accounting_context']['accounting_tenant']);
+    $legacy->forceFill(['meta' => $meta])->save();
+    expect($document->accounting_synced_at)->toBeNull()
+        ->and($document->meta['_accounting_context']['accounting_tenant'])->toBe('t1');
+
+    // The gateway refuses to post t1's document as t2.
+    expect(fn() => $tenants->runAs('t2', fn() => $gateway->post(['source_type' => $document->getMorphClass(), 'source_id' => (string) $document->id, 'items' => []])))
+        ->toThrow(RuntimeException::class, "belongs to accounting tenant 't1'");
+
+    // Run as t2: t1's document goes into t1's ledger; the legacy one (no recorded tenant) is skipped and fails closed.
+    $tenants->runAs('t2', fn() => $this->artisan('inventory:accounting:sync')->assertFailed()->run());
+
+    $document->refresh();
+    $legacy->refresh();
+    expect($document->accounting_synced_at)->not->toBeNull()
+        ->and((string) DB::table('acc_journal_entries')->where('id', $document->accounting_journal_id)->value('tenant_id'))->toBe('t1')
+        ->and(DB::table('acc_journal_entries')->where('tenant_id', 't2')->count())->toBe(0)
+        ->and($legacy->accounting_synced_at)->toBeNull()
+        ->and($legacy->accounting_error)->toContain('No stored accounting tenant')
+        ->and(DB::table('acc_journal_entries')->where('source_id', (string) $legacy->id)->exists())->toBeFalse();
+});
+
 test('real accounting 5.x role context is opt-in: branch / product overrides apply only when enabled', function (): void {
     requireAccounting5();
     config()->set('inventory.accounting.enabled', true);

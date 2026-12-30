@@ -2,6 +2,8 @@
 
 namespace ESolution\Inventory\Support;
 
+use ElgiborSolution\Support\Tenancy\TenantResolver;
+use ESolution\Inventory\Models\Document;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -76,6 +78,24 @@ final class AccountingCatalog
     public static function scope(Builder $query, ?string $table = null): Builder
     {
         return class_exists(self::TENANCY) ? (self::TENANCY)::scope($query, $table) : $query;
+    }
+
+    /** 5.x column tenancy: the current accounting tenant ('' when none is set); null when not in column mode. */
+    public static function columnTenant(): ?string
+    {
+        if (! class_exists(self::TENANCY) || ! (self::TENANCY)::columnMode()) {
+            return null;
+        }
+
+        return (string) app(TenantResolver::class)->current();
+    }
+
+    /** The accounting tenant a document was created under (5.x column tenancy), null for older or non-column documents. */
+    public static function documentTenant(Document $document): ?string
+    {
+        $tenant = ((array) ($document->meta['_accounting_context'] ?? []))['accounting_tenant'] ?? null;
+
+        return $tenant === null || $tenant === '' ? null : (string) $tenant;
     }
 
     private function roleAccount(?string $role): ?string

@@ -29,6 +29,7 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway,
         if (is_string($tenantKey) && $tenantKey !== '' && $tenantIdentity !== null) {
             $payload[$tenantKey] = $tenantIdentity;
         }
+        $this->assertDocumentTenant($payload);
         $journal = $service->journalByMapping($this->withRoleContext($payload));
         $id = is_object($journal) ? ($journal->id ?? null) : null;
         if ($id === null) {
@@ -100,6 +101,20 @@ final class LaravelAccountingJournalGateway implements AccountingJournalGateway,
         }
 
         return $payload;
+    }
+
+    /** 5.x column tenancy: never post a document into another tenant's ledger than the one it was created under. */
+    private function assertDocumentTenant(array $payload): void
+    {
+        $current = AccountingCatalog::columnTenant();
+        if ($current === null || ($payload['source_type'] ?? null) !== (new Document())->getMorphClass()) {
+            return;
+        }
+        $document = Document::query()->find($payload['source_id'] ?? null);
+        $stored = $document === null ? null : AccountingCatalog::documentTenant($document);
+        if ($stored !== null && $stored !== $current) {
+            throw new RuntimeException("Inventory document {$document->getKey()} belongs to accounting tenant '{$stored}'; refusing to post it as tenant '{$current}'.");
+        }
     }
 
     private function branchId(int $organizationId): ?string
